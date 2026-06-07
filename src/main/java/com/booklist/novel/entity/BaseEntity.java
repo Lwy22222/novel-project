@@ -1,0 +1,26 @@
+package com.booklist.novel.entity;
+
+import java.sql.Timestamp;
+
+import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableLogic;
+
+import lombok.Data;
+
+@Data
+public class BaseEntity {
+    @TableId(type = IdType.AUTO)
+    private Long id;
+
+    @TableField(fill = FieldFill.INSERT)
+    private Timestamp createTime;
+
+    @TableField(fill = FieldFill.INSERT_UPDATE)
+    private Timestamp updateTime;
+
+    @TableLogic(value = "1",delval = "0")
+    private Integer status;  
+}
