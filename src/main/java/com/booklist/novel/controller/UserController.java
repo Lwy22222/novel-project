@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.booklist.novel.annotation.NoAuth;
+import com.booklist.novel.common.exception.BussinessException;
 import com.booklist.novel.common.result.Result;
 import com.booklist.novel.common.result.ResultCode;
 import com.booklist.novel.common.utils.JwtUtil;
@@ -16,11 +17,15 @@ import com.booklist.novel.model.response.UserVO;
 import com.booklist.novel.service.IUserBookTagService;
 import com.booklist.novel.service.IUserService;
 
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.AllArgsConstructor;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,6 +42,7 @@ public class UserController {
     private final IUserService userService;
     private final JwtUtil jwtUtil;
     private final IUserBookTagService userBookTagService;
+    private final StringRedisTemplate stringRedisTemplate;
 
     @NoAuth
     @PostMapping
@@ -73,6 +79,40 @@ public class UserController {
         claims.put("userInfo",resUser);
 
         return Result.success(claims);
+    }
+
+    @PostMapping("/logout")
+    public Result logout(HttpServletRequest request) {
+       // 1. 从 Header 中提取 Token
+        String token = request.getHeader("Authorization");
+        
+        // 工业级防御：如果前端根本没传 Token，直接当做成功返回（因为本来就已经是无登录状态了）
+        if (token == null || token.trim().isEmpty()) {
+            return Result.success(null);
+        }
+
+        // 2. 计算这个 Token 具体的残余寿命
+        long remainingSeconds = jwtUtil.getRemainingTimeInSeconds(token);
+
+        // 3. 执行清理和拉黑操作
+        if (remainingSeconds > 0) {
+            // 🚀 【工业级黑名单】：将其打入冷宫，寿命等于它残余的秒数，多一秒都不浪费内存
+            String blacklistKey = "auth:blacklist:" + token;
+            stringRedisTemplate.opsForValue().set(blacklistKey, "1", remainingSeconds, TimeUnit.SECONDS);
+        }
+
+        try {
+            // 🚀 【多端清理】：把多端登录限制的 Redis 存根也一并拔掉
+            Long userId = jwtUtil.parseToken(token);
+            String activeKey = "auth:active:user:" + userId;
+            stringRedisTemplate.delete(activeKey);
+        } catch (Exception e) {
+            // 如果解析用户 ID 失败（比如传了个瞎编的伪造 Token 来恶意刷注销接口）
+            // 没关系，直接吃掉异常，保证接口不崩溃，保护系统
+            return null;
+        }
+
+        return Result.success("成功退出");
     }
     
     @GetMapping("/{id}/book_tag")

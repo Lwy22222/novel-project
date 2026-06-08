@@ -20,7 +20,10 @@ public enum ResultCode {
     RELATION_REPEAT(113,"你已添加过该条数据，请勿重复添加"),
     RELATION_ERROE(114,"标签-书籍错误"),
     RELATION_NOT_EXISTS(115,"标签关系不存在，请检查！！"),
-    TOO_MANY_REQUESTS(116,"点击太多次，稍后再试！");
+    TOO_MANY_REQUESTS(116,"点击太多次，稍后再试！"),
+    TOKEN_OUTDATED(117,"token已经过期 请重新登录"),
+    LOGIN_ON_OTHER_DEVICE(118,"只能一台设备来登录");
+
 
 
     private final int code;
