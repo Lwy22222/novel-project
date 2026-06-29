@@ -22,10 +22,8 @@ public interface IBookService extends IService<BookInfo>{
     public Page<BookListVO> getBookPage(int page,int size,String title,String author);
 
     //书籍详情
-    public BookVO getBookdetail(Long id);
+    public BookVO getBookDetail(Long id);
 
-    //获取书籍的点击量
-    public Integer getClickCount(Long bookId);
 
     
 

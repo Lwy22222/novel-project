@@ -14,6 +14,7 @@ import com.booklist.novel.common.context.BaseContext;
 import com.booklist.novel.common.exception.BussinessException;
 import com.booklist.novel.common.result.ResultCode;
 import com.booklist.novel.common.utils.JwtUtil;
+import com.booklist.novel.constant.RedisKeyConstants;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -38,6 +39,9 @@ public class JwtTokenInterceptor implements HandlerInterceptor {
 
         // 1. 从请求头中获取 token
         String token = request.getHeader("Authorization");
+        String userAgent = request.getHeader("User-Agent");
+        String ip = request.getRemoteAddr();
+
         if (!(handler instanceof HandlerMethod)) {
             log.info("当前请求不是Controller方法（可能是静态资源或错误路径），直接放行");
             return true; 
@@ -52,23 +56,36 @@ public class JwtTokenInterceptor implements HandlerInterceptor {
             
             // =================【手术二：针对 NoAuth 的温和处理】=================
             if (noAuth != null && (token == null || token.isEmpty())) {
-                log.info("该接口允许游客访问，且未检测到token，直接放行");
-                return true; // 【情况A：允许游客，且没带token，直接放行】
+                log.info("该接口允许游客访问，且未检测到token");
+            
+                // 尝试从请求头拿自定义设备号
+                String guestIdStr = request.getHeader("X-Guest-ID");
+                if(guestIdStr == null || guestIdStr.isEmpty()){
+                    // 💡【这里不再重复获取】：直接使用开头提取好的 ip 和 userAgent
+                    String safeUA = (userAgent != null) ? userAgent: "unknown_browser";
+                    guestIdStr = "guest_fingerprint_" + ip + "_" + safeUA;
+                }
+
+                long guestIdLong = -(Math.abs(guestIdStr.hashCode()));
+                BaseContext.setCurrentId(guestIdLong);
+                log.info("匿名游客指纹: {}, 转换后的负数ID: {}, 直接放行", guestIdStr, guestIdLong);
+                return true;
+
+
             }
 
             // 无论是常规接口，还是贴了@NoAuth但带了token的接口，一律走这行解析！
             Long userId = jwtUtil.parseToken(token); 
             
             // ================== 功能一：JWT 黑名单校验 ==================
-            String blacklistKey = "auth:blacklist:" + token;
+            String blacklistKey = RedisKeyConstants.buildAuthBlacklistKey(token);
             Boolean isBlack = stringredisTemplate.hasKey(blacklistKey);
-            System.out.println(isBlack);
             if (Boolean.TRUE.equals(isBlack)) {
                 throw new BussinessException(ResultCode.TOKEN_OUTDATED); // 提示：Token已失效，请重新登录
             }
 
             // ================== 功能二：多端登录限制校验 ==================
-            String activeKey = "auth:active:user:" + userId;
+            String activeKey = RedisKeyConstants.buildAuthActiveUserKey(userId);
             String currentValidToken = stringredisTemplate.opsForValue().get(activeKey);
             
             // 如果 Redis 里有存根，且存根跟当前传过来的 token 不一致，说明被后来者顶替了

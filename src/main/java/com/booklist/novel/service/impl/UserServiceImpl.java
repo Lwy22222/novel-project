@@ -16,7 +16,10 @@ import com.booklist.novel.mapper.UserMapper;
 import com.booklist.novel.model.response.UserVO;
 import com.booklist.novel.service.IUserService;
 
+import lombok.extern.slf4j.Slf4j;
+
 @Service
+@Slf4j
 public class UserServiceImpl
             extends ServiceImpl<UserMapper,UserInfo>
             implements IUserService {
@@ -94,14 +97,14 @@ public class UserServiceImpl
         UserInfo user = userMapper.selectOne(wrapper);
         
         if (user == null){
-            System.out.println("没找到该用户！！！！");
+            log.info("没找到该用户！！！！");
             throw new BussinessException(ResultCode.LOGIN_ERROR);
         }
 
         boolean password_rs = passwordEncoder.matches(password,user.getPassword());
         
         if (!password_rs){
-            System.out.println("密码没有被正确匹配！！！");
+            log.info("密码没有被正确匹配！！！");
             throw new BussinessException(ResultCode.LOGIN_ERROR);
         }
 

@@ -98,7 +98,7 @@ public class BookController {
     @NoAuth  // 允许所有人看书，直接放行！
     @GetMapping("/{id}")
     public Result bookDetail(@PathVariable Long id) {
-        BookVO bookRespose = bookService.getBookdetail(id);
+        BookVO bookRespose = bookService.getBookDetail(id);
         return Result.success(bookRespose);
     }
 

@@ -10,6 +10,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 import com.booklist.novel.common.exception.BussinessException;
 import com.booklist.novel.common.result.ResultCode;
+import com.booklist.novel.constant.RedisKeyConstants;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -26,7 +27,7 @@ public class RateLimitInterceptor implements HandlerInterceptor{
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         // 1. 获取用户的真实 IP 地址
         String ip = request.getRemoteAddr();
-        String redisKey = "limit:window:" + ip;
+        String redisKey = RedisKeyConstants.buildLimitWindowKey(ip);
 
         long currentTime = System.currentTimeMillis(); // 当前时间的毫秒数
         long windowTime = 1000; // 窗口时间 1 秒 (1000毫秒)

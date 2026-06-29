@@ -1,9 +1,17 @@
 package com.booklist.novel.service.impl;
 
+
+
+
+import java.time.Duration;
+import java.time.LocalDate;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -13,32 +21,45 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.booklist.novel.common.context.BaseContext;
 import com.booklist.novel.common.exception.BussinessException;
 import com.booklist.novel.common.result.ResultCode;
+import com.booklist.novel.constant.RedisKeyConstants;
 import com.booklist.novel.entity.BookInfo;
 import com.booklist.novel.mapper.BookMapper;
+import com.booklist.novel.mapper.UserBookTagMapper;
 import com.booklist.novel.model.request.BookDOT;
 import com.booklist.novel.model.response.BookListVO;
 import com.booklist.novel.model.response.BookVO;
+import com.booklist.novel.model.response.BookTagVO;
 import com.booklist.novel.service.IBookService;
+
+import lombok.extern.slf4j.Slf4j;
+
+
+
 
 
 /*
     @Function: 图书功能，添加图书、删除图书、根据title来查找图书、
  */
 @Service
+@Slf4j
 public class BookServiceImpl 
             extends ServiceImpl<BookMapper,BookInfo>
             implements IBookService{
 
+    // private final BookTagVO bookTagVO;
+
     @Autowired
-    BookMapper bookMapper;
+    private BookMapper bookMapper;
 
     @Autowired
     private RedisTemplate<String, Object> redisTemplate;
 
-    // 定义 Redis 中存放点击量的 Key 前缀
-    private static final String BOOK_CLICK_KEY_PREFIX = "book:clicks:";
+    @Autowired
+    private UserBookTagMapper userBookTagMapper;
     
-
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
+    
     @Override
     public int registerBook(String title,String author){
 
@@ -149,64 +170,129 @@ public class BookServiceImpl
     }
 
     @Override
-    public BookVO getBookdetail(Long id){
-        BookInfo book = bookMapper.selectById(id);
-        Long userId = BaseContext.getCurrentId();
-        Integer finalClicks;
-        if (book == null){
+    public BookVO getBookDetail(Long id) {
+        // 1. 获取书籍信息（处理缓存穿透）
+        BookInfo book = getBookFromCacheOrDB(id);
+        if (book == null) {
             throw new BussinessException(ResultCode.BOOK_NOT_EXIST);
         }
-        String key = BOOK_CLICK_KEY_PREFIX+id;
-        if (userId != null){
 
-            // 1. 【核心修复】检查 Redis 里有没有这个键
-            if (!redisTemplate.hasKey(key)) {
-                // 如果没有，说明是冷数据，去 MySQL 捞出历史点击量（假设你的表里字段叫 getClickCount）
-                Integer historyClicks = book.getViewCount() != 0 ? book.getViewCount() : 0;
-                // 塞进 Redis 充当初始值
-                redisTemplate.opsForValue().set(key, historyClicks);
-            }
-            
-            Long currentCount = redisTemplate.opsForValue().increment(key);
-            finalClicks = currentCount.intValue();
-        }else{
-            // ⚪ 情况 B：未登录游客，只允许“白嫖”查看，绝不触发 increment 自增！
-        
-            // 我们尝试去 Redis 捞一下当前最新的点击量
-            Object redisValue = redisTemplate.opsForValue().get(key);
-            
-            if (redisValue != null) {
-                // 如果 Redis 里有（热数据），直接用 Redis 里的最新值返回给游客看
-                finalClicks = ((Number) redisValue).intValue();
-            } else {
-                // 如果 Redis 里连这个 Key 都没有（冷数据），直接用 MySQL 里的历史值返回
-                finalClicks = book.getViewCount() != null ? book.getViewCount() : 0;
-            }
+        // 2. 处理点击量逻辑
+        Integer finalClicks = handleViewCount(book);
+
+        // 3.这里add the tag of book
+        List<BookTagVO> booktag = getBookTagFromCacheOrDB(id);
+
+
+        // 3. 封装并返回 VO
+        return convertToBookVO(book, finalClicks,booktag);
+    }
+
+    /**
+     * 1. 查找书籍：Redis -> MySQL -> 缓存空对象(穿透保护)
+     */
+    private BookInfo getBookFromCacheOrDB(Long id) {
+        String bookKey = RedisKeyConstants.buildBookInfoCacheKey(id);
+        // 尝试获取
+        Object cachedBook = redisTemplate.opsForValue().get(bookKey);
+        if (cachedBook != null) {
+            // 如果是特殊标记的空对象(如字符串"NULL")，说明确实不存在
+            if ("NULL".equals(cachedBook.toString())) return null;
+            return (BookInfo) cachedBook;
         }
 
-        return new BookVO(book.getId(),
-        book.getTitle(),
-        book.getCoverUrl(),
-        book.getAuthor(),
-        book.getFinishStatue(),
-        book.getDescription(),
-        book.getSourceUrl(),
-        book.getAvgScore(),
-        finalClicks,
-        book.getRatingCount(),
-        book.getRecommendCount());
-        
+        // 缓存没有，查库
+        BookInfo book = bookMapper.selectById(id);
+        if (book != null) {
+            redisTemplate.opsForValue().set(bookKey, book, Duration.ofMinutes(30));
+        } else {
+            // 缓存穿透保护：存一个标识符，过期时间短一点
+            redisTemplate.opsForValue().set(bookKey, "NULL", Duration.ofMinutes(5));
+        }
+        return book;
     }
 
     
+    /**
+     * 2. 处理点击量逻辑：自增或获取 
+     */
+    private Integer handleViewCount(BookInfo bookInfo) {
+        Long userId = BaseContext.getCurrentId();
+        if (userId == null) {
+            log.warn("当前访问者无身份标识，跳过计数");
+            return bookInfo.getViewCount(); // 如果没获取到身份，直接返回 MySQL 原本的数字做兜底
+        }
 
-    @Override
-    public Integer getClickCount(Long bookId) {
-        String key = BOOK_CLICK_KEY_PREFIX + bookId;
-        Integer clicks = (Integer) redisTemplate.opsForValue().get(key);
-        return clicks != null ? clicks : 0;
+        String totalViewKey = RedisKeyConstants.buildBookClickKey(bookInfo.getId());
+        String uvSetKey = RedisKeyConstants.buildBookUvSetKey(bookInfo.getId());
+
+        // 1. 往当天花名册打卡
+        Long isNewView = stringRedisTemplate.opsForSet().add(uvSetKey, String.valueOf(userId));
+        stringRedisTemplate.expire(uvSetKey, 24, TimeUnit.HOURS);
+
+        // 2. 判断是否是今日首次访问
+        if (isNewView == 1) {
+            // 检查显示屏 Key 在 Redis 里存不存在
+            Boolean isExistKey = stringRedisTemplate.hasKey(totalViewKey);
+            
+            if (Boolean.TRUE.equals(isExistKey)) {
+                // 【情况 A】：Redis 里面有数字，正常执行分布式自增 +1
+                stringRedisTemplate.opsForValue().increment(totalViewKey);
+                log.info("【书籍点击】Redis 计数器正常自增 +1");
+            } else {
+                // 【情况 B】：Redis 里没数字（冷启动），从 bookInfo 捞出老底
+                // 💡 健壮性防空指针：防止数据库里的 viewCount 是 null
+                int baseCount = bookInfo.getViewCount() != null ? bookInfo.getViewCount() : 0;
+                
+                // 老底加上本次点击，就是初始化的值
+                int initViewCount = baseCount + 1;
+                stringRedisTemplate.opsForValue().set(totalViewKey, String.valueOf(initViewCount));
+                log.info("【冷启动同步】Redis无计数，从MySQL同步老底并初始化为: {}", initViewCount);
+            }
+        } else {
+            log.info("【点击去重】该身份(ID: {})今天已经看过了，不加计数", userId);
+        }
+
+        // 3. 最终返回：从 Redis 拿热乎的最新的总数字
+        String finalCountStr = stringRedisTemplate.opsForValue().get(totalViewKey);
+        return finalCountStr != null ? Integer.valueOf(finalCountStr) : bookInfo.getViewCount();
     }
-    
+
+
+
+    private List<BookTagVO> getBookTagFromCacheOrDB(Long id){
+        String bookKey = RedisKeyConstants.buildOneBookTagKey(id);
+        // 尝试获取
+        Object cacheTag = redisTemplate.opsForValue().get(bookKey);
+        if (cacheTag != null) {
+            // 如果是特殊标记的空对象(如字符串"NULL")，说明确实不存在
+            if ("NULL".equals(cacheTag.toString())) return null;
+            return (List<BookTagVO>) cacheTag;
+        }
+
+        // 缓存没有，查库
+        List<BookTagVO> tag = userBookTagMapper.selectTagsByBookId(id);
+        if (tag != null) {
+            redisTemplate.opsForValue().set(bookKey, tag, Duration.ofMinutes(30));
+        } else {
+            // 缓存穿透保护：存一个标识符，过期时间短一点
+            redisTemplate.opsForValue().set(bookKey, "NULL", Duration.ofMinutes(5));
+        }
+        return tag;
+
+    }
+    /**
+     * 3. 格式转换
+     */
+    private BookVO convertToBookVO(BookInfo book, Integer clicks,List<BookTagVO> booktag) {
+        return new BookVO(
+            book.getId(), book.getTitle(), book.getCoverUrl(), book.getAuthor(),
+            book.getFinishStatue(), book.getDescription(), book.getSourceUrl(),
+            book.getAvgScore(), clicks, book.getRatingCount(), book.getRecommendCount(),
+            booktag
+        );
+    }
+
 
 
 

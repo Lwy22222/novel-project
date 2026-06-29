@@ -1,5 +1,7 @@
 package com.booklist.novel.model.response;
 
+import java.util.List;
+
 public record BookVO(
     Long id,
     String title,
@@ -11,6 +13,7 @@ public record BookVO(
     Float avgScore,
     Integer viewCount,
     Integer ratingCount,
-    Integer recommendCount) {
+    Integer recommendCount,
+    List<BookTagVO> tagList) {
 
 }

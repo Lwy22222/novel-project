@@ -4,56 +4,65 @@ package com.booklist.novel.task;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import com.booklist.novel.constant.RedisKeyConstants;
 import com.booklist.novel.mapper.BookMapper;
+
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.Set;
 
-@Component // 让 Spring 能够扫描并管理这个类
+@Slf4j
+@Component
 public class BookViewCountSyncTask {
 
+    // 💡 1. 强制统一使用纯文本专家，拒绝乱码与类型转换异常
     @Autowired
-    private RedisTemplate<String, Object> redisTemplate;
+    private StringRedisTemplate stringRedisTemplate;
     
     @Autowired
     private BookMapper bookMapper;
 
-    // 保持和 Service 里的前缀完全一致
-    private static final String BOOK_CLICK_KEY_PREFIX = "book:clicks:";
-
     /**
-     * 每隔 1 分钟执行一次同步 (60000 毫秒)
-     * 如果想改时间，直接改这个数字就行（比如 5 分钟就是 300000）
+     * 每隔 10 分钟执行一次同步
      */
-    @Scheduled(fixedRate = 60000)
+    @Scheduled(cron = "0 0/10 * * * ?")
     public void syncClickCountToMysql() {
-        // 1. 扫描 Redis 里所有以 "book:clicks:" 开头的 Key
-        Set<String> keys = redisTemplate.keys(BOOK_CLICK_KEY_PREFIX + "*");
+        // 💡 2. 使用中央常量 Key，彻底杜绝手写字符串对不上的 Bug
+        String scanPattern = RedisKeyConstants.BOOK_CLICK_COUNT_PREFIX + "*";
+        Set<String> keys = stringRedisTemplate.keys(scanPattern);
+        
         if (keys == null || keys.isEmpty()) {
-            return; // 如果 Redis 里没人点击，直接结束，不打扰 MySQL
+            return; // 没人点击，直接收工，保护 MySQL
         }
+
+        log.info("【定时任务】发现有热度变动，开始同步点击量至 MySQL...");
 
         for (String key : keys) {
-            // 2. 从 Key 中把书籍 ID 抠出来
-            // 比如 "book:clicks:1001" 抠出 "1001"
-            String idStr = key.substring(BOOK_CLICK_KEY_PREFIX.length());
-            Long bookId = Long.parseLong(idStr);
+            try {
+                // 3. 从 "book:viewCount:1001" 中精准切出 "1001"
+                String idStr = key.substring(RedisKeyConstants.BOOK_CLICK_COUNT_PREFIX.length());
+                Long bookId = Long.parseLong(idStr);
 
-            // 3. 把 Redis 里当前最新的点击量读出来
-            Number clicksNum = (Number) redisTemplate.opsForValue().get(key);
-            if (clicksNum != null) {
-                Integer clicks = clicksNum.intValue();
+                // 4. 用 String 接收，安全转化
+                String clicksStr = stringRedisTemplate.opsForValue().get(key);
+                if (clicksStr != null) {
+                    Integer clicks = Integer.valueOf(clicksStr);
 
-                // 4. 一把更新进 MySQL 
-                // 注意：去你的 BookMapper 里看一下有没有根据 ID 更新点击量的方法
-                // 如果没有，可以调用 MyBatis-Plus 的 updateById，或者自己写个简单 SQL
-                bookMapper.updateViewCount(bookId, clicks);
-            }else{
-                System.out.println("失败");;
+                    // 5. 更新进 MySQL
+                    bookMapper.updateViewCount(bookId, clicks);
+                    log.info("【定时任务落盘】书籍 ID: {} -> 最新点击量 {} 已同步", bookId, clicks);
+                }
+            } catch (Exception e) {
+                // 💡 6. 还记得刚学的吗？高并发任务必须加 try-catch 保护，防止某一个 key 解析报错导致整个定时任务崩溃
+                log.error("【定时任务异常】同步 Key [{}] 时发生错误: ", key, e);
             }
         }
-        System.out.println("====== [定时任务] 已成功将 Redis 点击量同步到 MySQL ======");
+        log.info("====== [定时任务] 本轮点击量同步全线完成 ======");
     }
+    
+
 }

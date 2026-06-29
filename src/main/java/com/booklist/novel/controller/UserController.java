@@ -11,6 +11,7 @@ import com.booklist.novel.common.exception.BussinessException;
 import com.booklist.novel.common.result.Result;
 import com.booklist.novel.common.result.ResultCode;
 import com.booklist.novel.common.utils.JwtUtil;
+import com.booklist.novel.constant.RedisKeyConstants;
 import com.booklist.novel.entity.UserInfo;
 import com.booklist.novel.model.response.RelationByOwnVO;
 import com.booklist.novel.model.response.UserVO;
@@ -94,17 +95,20 @@ public class UserController {
         // 2. 计算这个 Token 具体的残余寿命
         long remainingSeconds = jwtUtil.getRemainingTimeInSeconds(token);
 
+        // 防止发生缓存雪崩的现象
+        remainingSeconds = jwtUtil.getRemainingTimeInSeconds(token);
+
         // 3. 执行清理和拉黑操作
         if (remainingSeconds > 0) {
             // 🚀 【工业级黑名单】：将其打入冷宫，寿命等于它残余的秒数，多一秒都不浪费内存
-            String blacklistKey = "auth:blacklist:" + token;
+            String blacklistKey = RedisKeyConstants.buildLimitWindowKey(token);
             stringRedisTemplate.opsForValue().set(blacklistKey, "1", remainingSeconds, TimeUnit.SECONDS);
         }
 
         try {
             // 🚀 【多端清理】：把多端登录限制的 Redis 存根也一并拔掉
             Long userId = jwtUtil.parseToken(token);
-            String activeKey = "auth:active:user:" + userId;
+            String activeKey = RedisKeyConstants.buildAuthActiveUserKey(userId);
             stringRedisTemplate.delete(activeKey);
         } catch (Exception e) {
             // 如果解析用户 ID 失败（比如传了个瞎编的伪造 Token 来恶意刷注销接口）
@@ -121,7 +125,6 @@ public class UserController {
         @RequestParam(defaultValue = "5") int size,
         @PathVariable("id") Long userId) {
         
-        System.out.println("UserId"+userId);
         IPage<RelationByOwnVO> relationIpage = userBookTagService.showOwnRelation(current, size, userId);
 
         

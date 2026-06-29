@@ -28,9 +28,11 @@ import com.booklist.novel.model.response.TagRelationVO;
 import com.booklist.novel.service.IUserBookTagService;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class UserBookTagServiceImpl 
             extends ServiceImpl<UserBookTagMapper,UserBookTagRelation> 
             implements IUserBookTagService {
@@ -81,7 +83,6 @@ public class UserBookTagServiceImpl
 
         LambdaQueryWrapper<TagInfo> tagWrapper = new LambdaQueryWrapper<>();
         tagWrapper.eq(TagInfo::getId, tagId);
-        System.out.println(tagId);
         if (tagMapper.selectCount(tagWrapper) <= 0){
             throw new BussinessException(ResultCode.TAG_NOT_EXISTS);
         }
@@ -151,7 +152,6 @@ public class UserBookTagServiceImpl
         // 3. 批量查询标签（复用你写的 selectTagNameByBookId）
         // String idsStr = bookIds.stream().map(String::valueOf).collect(Collectors.joining(","));
         List<Map<String,Object>> tagMaps = userBookTagMapper.selectTagNameByBookId(bookIds);
-
         // 4. 分组逻辑
         Map<Long, List<String>> bookTagMap = tagMaps.stream()
             .collect(Collectors.groupingBy(

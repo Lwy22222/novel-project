@@ -53,9 +53,9 @@ public class JwtUtil {
             return Long.parseLong(claims.getSubject());
             
             } catch (JwtException e) {
-        // 一网打尽！不论是 ExpiredJwtException(过期)、MalformedJwtException(格式不对)
-        // 还是新老版本的各种签名异常(SignatureException/MessageVerificationException)
-        // 只要解析失败，全部归为 null
+            // 一网打尽！不论是 ExpiredJwtException(过期)、MalformedJwtException(格式不对)
+            // 还是新老版本的各种签名异常(SignatureException/MessageVerificationException)
+            // 只要解析失败，全部归为 null
             return null;
             } catch (Exception e) {
                 // 预防非 JWT 引起的其他意外空指针等未知错误

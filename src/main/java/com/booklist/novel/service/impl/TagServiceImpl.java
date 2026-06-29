@@ -17,7 +17,10 @@ import com.booklist.novel.model.request.TagDOT;
 import com.booklist.novel.model.response.TagVO;
 import com.booklist.novel.service.ITagService;
 
+import lombok.extern.slf4j.Slf4j;
+
 @Service
+@Slf4j
 public class TagServiceImpl
             extends ServiceImpl<TagMapper,TagInfo>
             implements ITagService {
@@ -99,7 +102,6 @@ public class TagServiceImpl
         if (tag_list == null){
             throw new BussinessException(ResultCode.TAG_NOT_EXISTS);
         }
-        System.out.println(tag_list);
         List<TagVO> result = new ArrayList<>();
 
         for (TagInfo tagInfo : tag_list) {
