@@ -22,8 +22,13 @@ public enum ResultCode {
     RELATION_NOT_EXISTS(115,"标签关系不存在，请检查！！"),
     TOO_MANY_REQUESTS(116,"点击太多次，稍后再试！"),
     TOKEN_OUTDATED(117,"token已经过期 请重新登录"),
-    LOGIN_ON_OTHER_DEVICE(118,"只能一台设备来登录");
-
+    LOGIN_ON_OTHER_DEVICE(118,"只能一台设备来登录"),
+    INVALID_PARAMETER(119,"参数不合法，请重新检查"),
+    INTERACTION_ERROR(120,"对互动操作失败"),
+    UNAUTHORIZED(121,"未登录状态"),
+    INTERACTION_NOT_EXIST(122,"互动条不存在，请重新添加"),
+    USER_NOT_EXISTS(123,"用户不存在！！"),
+    INTERACTION_ALREADY_EXIST(124,"您已评价过这本书，请勿重复操作");
 
 
     private final int code;

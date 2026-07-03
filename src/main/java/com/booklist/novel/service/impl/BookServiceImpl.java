@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import org.apache.commons.lang3.ObjectUtils.Null;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -117,7 +118,7 @@ public class BookServiceImpl
     }
 
     @Override
-    public int deleteBook(Long id,BookDOT book){
+    public int deleteBook(Long id){
         Long userId = BaseContext.getCurrentId();
         BookInfo findedBook =bookMapper.selectById(id);
         if (findedBook == null){

@@ -7,7 +7,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.booklist.novel.annotation.NoAuth;
-import com.booklist.novel.common.exception.BussinessException;
 import com.booklist.novel.common.result.Result;
 import com.booklist.novel.common.result.ResultCode;
 import com.booklist.novel.common.utils.JwtUtil;
@@ -25,7 +24,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;

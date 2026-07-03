@@ -12,13 +12,18 @@ import com.booklist.novel.common.result.ResultCode;
 import com.booklist.novel.entity.BookInfo;
 import com.booklist.novel.entity.UserBookTagRelation;
 import com.booklist.novel.model.request.BookDOT;
+import com.booklist.novel.model.request.UserBookInteractionCreateDTO;
+import com.booklist.novel.model.request.UserBookInteractionUpdateDTO;
 import com.booklist.novel.model.response.BookListVO;
 import com.booklist.novel.model.response.BookTagVO;
 import com.booklist.novel.model.response.BookVO;
+import com.booklist.novel.model.response.UserBookInteractionVO;
+import com.booklist.novel.service.IUserBookInteractionService;
 import com.booklist.novel.service.IUserBookTagService;
 import com.booklist.novel.service.impl.BookServiceImpl;
 
 import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 
 import java.util.List;
 
@@ -40,6 +45,7 @@ public class BookController {
     
     private final BookServiceImpl bookService;
     private final IUserBookTagService userBookTagService;
+    private final IUserBookInteractionService interactionService;
 
     // 添加一本书
     @PostMapping
@@ -72,7 +78,7 @@ public class BookController {
     //删除一本书
     @DeleteMapping("/{id}")
     public Result deleteBookById(@PathVariable Long id,@RequestBody BookDOT bookentity) {
-        int res = bookService.deleteBook(id,bookentity);
+        int res = bookService.deleteBook(id);
 
         if (res > 0){
             return Result.success("成功删除！！");
@@ -144,6 +150,67 @@ public class BookController {
 
     }
     
+
+    // ==================== 2. 书籍互动（Interaction）RESTful 接口 ====================
+
+    /**
+     * 添加一本书的互动记录（点赞/收藏/短评）
+     * POST /books/interactions
+     * 💡 思考：这里为什么不用 /books/{bookId}/interactions？
+     * 因为你传入的 DTO 里面已经自带了 bookId 字段，为了避免路径参数与 DTO 字段重复冗余，直接 Post 到父级资源下是行业通用做法。
+     */
+    @PostMapping("/interactions")
+    public Result addInteraction(@RequestBody UserBookInteractionCreateDTO createDTO) {
+        Long interactionId = interactionService.addInteraction(createDTO);
+        return Result.success(interactionId);
+    }
+
+    /**
+     * 修改某条具体的互动记录
+     * PUT /books/interactions
+     * 💡 思考：因为你的 UpdateDTO 里面已经包含了主键 id，所以直接发往该路径，后端通过 DTO 里的 id 识别。
+     */
+    @PutMapping("/interactions")
+    public Result updateInteraction(@RequestBody UserBookInteractionUpdateDTO updateDTO) {
+        boolean success = interactionService.updateInteraction(updateDTO);
+        return success ? Result.success("成功修改互动记录") : Result.error(ResultCode.UPDATE_FILED);
+    }
+
+    /**
+     * 删除某条具体的互动记录
+     * DELETE /books/interactions/{id}
+     */
+    @DeleteMapping("/interactions/{id}")
+    public Result deleteInteraction(@PathVariable Long id) {
+        boolean success = interactionService.deleteInteraction(id);
+        return success ? Result.success("成功删除互动记录") : Result.error(ResultCode.UPDATE_FILED);
+    }
+
+    /**
+     * 根据主键查询单条互动记录详情
+     * GET /books/interactions/{id}
+     */
+    @GetMapping("/interactions/{id}")
+    public Result selectInteractionById(@PathVariable Long id) {
+        UserBookInteractionVO vo = interactionService.selectInteractionById(id);
+        return Result.success(vo);
+    }
+
+    /**
+     * 分页查询某本书下的所有互动记录列表
+     * GET /books/{bookId}/interactions
+     * 🌟 这是最迷人的标准 RESTful 路径！明确表达“获取指定书籍下的互动列表”
+     */
+    @GetMapping("/{bookId}/interactions")
+    @NoAuth // 允许未登录所有人查看这本书的互动评论
+    public Result listShowInteraction(
+            @PathVariable Long bookId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        
+        Page<UserBookInteractionVO> interactionPage = interactionService.listShowInteraction(page, size, bookId);
+        return Result.success(interactionPage);
+    }
     
 
 }

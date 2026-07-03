@@ -16,7 +16,7 @@ public interface IBookService extends IService<BookInfo>{
     public int editeBook(Long id,BookDOT book);
 
     // 删除书籍
-    public int deleteBook(Long id,BookDOT book);
+    public int deleteBook(Long id);
 
     //按页查询
     public Page<BookListVO> getBookPage(int page,int size,String title,String author);
