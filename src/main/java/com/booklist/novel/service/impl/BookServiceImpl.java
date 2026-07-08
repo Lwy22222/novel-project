@@ -203,7 +203,7 @@ public class BookServiceImpl
         }
 
         // 缓存没有，查库
-        BookInfo book = bookMapper.selectById(id);
+        BookInfo book = bookMapper.getdeteleBookInfo(id);
         if (book != null) {
             redisTemplate.opsForValue().set(bookKey, book, Duration.ofMinutes(30));
         } else {

@@ -7,7 +7,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
@@ -19,6 +21,7 @@ import com.booklist.novel.common.result.ResultCode;
 import com.booklist.novel.entity.BookInfo;
 import com.booklist.novel.entity.UserBookInteraction;
 import com.booklist.novel.entity.UserInfo;
+import com.booklist.novel.event.InteractionChangedEvent;
 import com.booklist.novel.mapper.BookMapper;
 import com.booklist.novel.mapper.UserBookInteractionMapper;
 import com.booklist.novel.mapper.UserMapper;
@@ -28,10 +31,12 @@ import com.booklist.novel.model.request.converter.UserBookInteractionConverter;
 import com.booklist.novel.model.response.UserBookInteractionVO;
 import com.booklist.novel.service.IUserBookInteractionService;
 
+import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Service
 @Slf4j
+@AllArgsConstructor
 public class UserBookInteractionServiceImpl
             extends ServiceImpl<UserBookInteractionMapper,UserBookInteraction>
             implements IUserBookInteractionService {
@@ -40,18 +45,10 @@ public class UserBookInteractionServiceImpl
     private final UserBookInteractionConverter converter;
     private final UserBookInteractionMapper userBookInteractionMapper;
     private final BookMapper bookMapper;
-    // 显式提供构造方法，Spring 会自动把对应的 Bean 传进来
-    public UserBookInteractionServiceImpl(UserMapper userMapper,
-        BookMapper bookMapper,
-        UserBookInteractionConverter converter,
-        UserBookInteractionMapper userBookInteractionMapper) {
-        this.userMapper = userMapper;
-        this.converter = converter;
-        this.userBookInteractionMapper = userBookInteractionMapper;
-        this.bookMapper = bookMapper;
-    }
-    
+    private final ApplicationEventPublisher applicationEventpublisher;   
+
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Long addInteraction(UserBookInteractionCreateDTO bookinteraction){
         
         Long userId = BaseContext.getCurrentId();
@@ -78,17 +75,31 @@ public class UserBookInteractionServiceImpl
         }
         UserBookInteraction userBookInteraction = converter.toEntity(bookinteraction);
         userBookInteraction.setUserId(userId);
-        log.info("准备插入数据库的互动数据为: {}", userBookInteraction);
+
 
         int res = userBookInteractionMapper.insert(userBookInteraction);
         if(res<=0){
             throw new BussinessException(ResultCode.INTERACTION_ERROR);
         }
+
+        // 计算差值 (Delta)
+        int ratingDelta = 1; // 修改操作，总评价人数永远不会变，差值是 0
+        
+        // 推荐数的差值 = 新状态(1或0) - 旧状态(1或0)
+        // 比如：旧的是 0 (不推荐)，新的是 1 (推荐) -> 1 - 0 = +1 (数据库推荐数加1)
+        // 比如：旧的是 1 (推荐)，新的是 0 (不推荐) -> 0 - 1 = -1 (数据库推荐数减1)
+        int recommendDelta = bookinteraction.getIsRecommended();
+
+        bookMapper.updateBookStatsAtomic(userBookInteraction.getBookId(), ratingDelta, recommendDelta);
+
+        applicationEventpublisher.publishEvent(new InteractionChangedEvent(bookId));
+
         return userBookInteraction.getId();
 
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean updateInteraction(UserBookInteractionUpdateDTO userBookInteractionDTO) {
         // 登录校验
         Long currentUserId = BaseContext.getCurrentId();
@@ -104,6 +115,14 @@ public class UserBookInteractionServiceImpl
         if(!oldInteraction.getUserId().equals(currentUserId)){
             throw new BussinessException(ResultCode.INSUFFICIENT_PERMISSIONS);
         }
+        // 计算差值 (Delta)
+        int ratingDelta = 0; // 修改操作，总评价人数永远不会变，差值是 0
+        
+        // 推荐数的差值 = 新状态(1或0) - 旧状态(1或0)
+        // 比如：旧的是 0 (不推荐)，新的是 1 (推荐) -> 1 - 0 = +1 (数据库推荐数加1)
+        // 比如：旧的是 1 (推荐)，新的是 0 (不推荐) -> 0 - 1 = -1 (数据库推荐数减1)
+        int recommendDelta = userBookInteractionDTO.getIsRecommended() - oldInteraction.getIsRecommended();
+        // log.info("推荐{}",recommendDelta);
         
         // 使用 MapStruct 的 MappingTarget 把 DTO 的新值覆盖到旧 Entity 上
         // 这样老字段完好损，新字段成功更新，绝对不会漏掉或清空数据库内容
@@ -114,11 +133,21 @@ public class UserBookInteractionServiceImpl
         if (res <= 0) {
             throw new BussinessException(ResultCode.INTERACTION_ERROR);
         }
+
+        
+        // 4. 如果推荐状态变了，才去更新 book_info，没变就直接跳过，省一次 SQL 执行！
+        if (recommendDelta != 0) {
+            bookMapper.updateBookStatsAtomic(oldInteraction.getBookId(), ratingDelta, recommendDelta);
+        }
+
+        // 5. 别忘了方案 A 的精髓：发事件去删 Redis 缓存
+        applicationEventpublisher.publishEvent(new InteractionChangedEvent(oldInteraction.getBookId()));
         
         return true;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean deleteInteraction(Long id) {
         // 1. 登录校验（去掉了 userId < 0）
         Long userId = BaseContext.getCurrentId();
@@ -143,6 +172,19 @@ public class UserBookInteractionServiceImpl
             // 或者是高并发下被别人先删了，报“不存在”比报“系统错误”更符合逻辑
             throw new BussinessException(ResultCode.INTERACTION_NOT_EXIST);
         }
+
+         // 计算差值 (Delta)
+        int ratingDelta = -1; // 修改操作，总评价人数永远不会变，差值是 0
+        
+        // 推荐数的差值 = 新状态(1或0) - 旧状态(1或0)
+        // 比如：旧的是 0 (不推荐)，新的是 1 (推荐) -> 1 - 0 = +1 (数据库推荐数加1)
+        // 比如：旧的是 1 (推荐)，新的是 0 (不推荐) -> 0 - 1 = -1 (数据库推荐数减1)
+        int recommendDelta = -1;
+
+        bookMapper.updateBookStatsAtomic(id, ratingDelta, recommendDelta);
+
+        // 5. 别忘了方案 A 的精髓：发事件去删 Redis 缓存
+        applicationEventpublisher.publishEvent(new InteractionChangedEvent(id));
 
         return true;
     }
