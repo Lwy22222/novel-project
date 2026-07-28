@@ -2,7 +2,7 @@ package com.example.novel_ai_service.Service.Impl;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-
+import java.util.List;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
@@ -14,7 +14,6 @@ import com.example.novel_ai_service.Service.ILLMService;
 import com.example.novel_ai_service.model.DTO.BookMetaDTO;
 
 import jakarta.annotation.PostConstruct;
-import lombok.AllArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.ObjectMapper;
@@ -106,6 +105,7 @@ public class BookAiServiceImpl implements IBookAiService {
             fallback.setAuthor("未知作者");
             fallback.setFinishStatue(0);
             fallback.setDescription("【剧情摘要】\n暂无简介\n\n【人物关系】\n暂无关系说明");
+            fallback.setTags(List.of("其他")); // 赋予默认兜底标签，防止前端空指针崩溃
             return fallback;
         }
     }
