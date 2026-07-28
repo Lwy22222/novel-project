@@ -12,16 +12,19 @@ import com.booklist.novel.common.result.ResultCode;
 import com.booklist.novel.entity.BookInfo;
 import com.booklist.novel.entity.UserBookTagRelation;
 import com.booklist.novel.model.request.BookDOT;
+import com.booklist.novel.model.request.BookMetaDTO;
 import com.booklist.novel.model.request.UserBookInteractionCreateDTO;
 import com.booklist.novel.model.request.UserBookInteractionUpdateDTO;
 import com.booklist.novel.model.response.BookListVO;
 import com.booklist.novel.model.response.BookTagVO;
 import com.booklist.novel.model.response.BookVO;
 import com.booklist.novel.model.response.UserBookInteractionVO;
+import com.booklist.novel.service.IBookAiService;
 import com.booklist.novel.service.IUserBookInteractionService;
 import com.booklist.novel.service.IUserBookTagService;
 import com.booklist.novel.service.impl.BookServiceImpl;
 
+import io.swagger.v3.oas.annotations.Operation;
 import lombok.AllArgsConstructor;
 import lombok.RequiredArgsConstructor;
 
@@ -46,11 +49,25 @@ public class BookController {
     private final BookServiceImpl bookService;
     private final IUserBookTagService userBookTagService;
     private final IUserBookInteractionService interactionService;
+    private final IBookAiService iBookAiService;
+
+    @GetMapping("/ai-draft")
+    @Operation(summary = "获取 AI 自动填充的图书草稿")
+    public Result getAiDraft(
+            @RequestParam(value = "bookName", required = true) String bookName,
+            @RequestParam(value = "author", required = false) String author) {
+        
+        // 直接调用你在 Service 里写好的那个方法！
+        BookMetaDTO draft = iBookAiService.getAiDraft(bookName, author);
+        
+        // 封装统一返回对象（请根据你项目实际的 Result 类调整，比如 Result.success(draft)）
+        return Result.success(draft);
+    }
 
     // 添加一本书
     @PostMapping
-    public Result register(@RequestBody BookInfo book) {
-       int res = bookService.registerBook(book.getTitle(), book.getAuthor());
+    public Result register(@RequestBody BookDOT book) {
+       int res = bookService.registerBook(book);
        
        if (res ==  0){
 

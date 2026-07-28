@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -31,6 +32,7 @@ import com.booklist.novel.model.response.BookListVO;
 import com.booklist.novel.model.response.BookVO;
 import com.booklist.novel.model.response.BookTagVO;
 import com.booklist.novel.service.IBookService;
+import com.booklist.novel.service.IUserBookTagService;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -60,32 +62,46 @@ public class BookServiceImpl
     
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
+
+    @Autowired
+    private IUserBookTagService userBookTagService;
     
     @Override
-    public int registerBook(String title,String author){
+    @Transactional(rollbackFor = Exception.class)
+    public int registerBook(BookDOT book){
 
-        
-        LambdaQueryWrapper<BookInfo> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(BookInfo::getTitle, title)
-                .eq(BookInfo::getAuthor, author);
+    // 1. 检查重复图书
+        LambdaQueryWrapper<BookInfo> wrapper = new LambdaQueryWrapper<BookInfo>()
+                .eq(BookInfo::getTitle, book.title())
+                .eq(BookInfo::getAuthor, book.author());
 
-        // 使用selectCount 性能更好
-        Long count = bookMapper.selectCount(wrapper);
-
-        Long currentUserId = BaseContext.getCurrentId();
-
-        if (count > 0){
-
+        if (bookMapper.selectCount(wrapper) > 0) {
             throw new BussinessException(ResultCode.REPEAT_BOOK);
         }
 
-        BookInfo newBook  = new BookInfo();
-        newBook.setAuthor(author);
-        newBook.setTitle(title);
-        newBook.setUploader(currentUserId);
+        Long currentUserId = BaseContext.getCurrentId();
+        if(currentUserId == null || currentUserId<0){
+            throw new BussinessException(ResultCode.INSUFFICIENT_PERMISSIONS);
+        }
 
-        return bookMapper.insert(newBook);
-        
+        // 2. 构造图书实体
+        BookInfo newBook = new BookInfo();
+        newBook.setAuthor(book.author());
+        newBook.setTitle(book.title());
+        newBook.setUploader(currentUserId);
+        newBook.setDescription(book.description());
+        newBook.setCoverUrl(book.coverUrl());
+        newBook.setFinishStatue(book.finishStatue());
+
+        // 3. 插入图书主表
+        if (bookMapper.insert(newBook) <= 0) {
+            throw new BussinessException(ResultCode.BOOK_ADD_FAILED);
+        }
+
+        // 4. 绑定标签（内部处理了非空）
+        userBookTagService.bindTagsToBook(newBook.getId(), book.tags());
+
+        return 1;
     }
 
     @Override

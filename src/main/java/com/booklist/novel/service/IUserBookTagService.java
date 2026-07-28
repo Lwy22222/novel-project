@@ -31,4 +31,7 @@ public interface IUserBookTagService extends IService<UserBookTagRelation> {
     // 个人打标签的情况
     public Page<RelationByOwnVO> showOwnRelation(int current, int size, Long clientId);
 
+    
+    public void bindTagsToBook(Long bookId, List<String> inputTagNames);
+
 } 

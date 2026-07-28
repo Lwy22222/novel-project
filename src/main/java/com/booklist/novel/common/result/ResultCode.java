@@ -28,7 +28,8 @@ public enum ResultCode {
     UNAUTHORIZED(121,"未登录状态"),
     INTERACTION_NOT_EXIST(122,"互动条不存在，请重新添加"),
     USER_NOT_EXISTS(123,"用户不存在！！"),
-    INTERACTION_ALREADY_EXIST(124,"您已评价过这本书，请勿重复操作");
+    INTERACTION_ALREADY_EXIST(124,"您已评价过这本书，请勿重复操作"),
+    BOOK_ADD_FAILED(125,"书记添加失败");
 
 
     private final int code;

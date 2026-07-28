@@ -1,11 +1,13 @@
 package com.booklist.novel.service.impl;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -25,6 +27,7 @@ import com.booklist.novel.model.response.BookListVO;
 import com.booklist.novel.model.response.BookTagVO;
 import com.booklist.novel.model.response.RelationByOwnVO;
 import com.booklist.novel.model.response.TagRelationVO;
+import com.booklist.novel.service.ITagService;
 import com.booklist.novel.service.IUserBookTagService;
 
 import lombok.RequiredArgsConstructor;
@@ -64,6 +67,7 @@ public class UserBookTagServiceImpl
     private final BookMapper bookMapper;
     private final TagMapper tagMapper;
     private final UserBookTagMapper userBookTagMapper;
+    private final ITagService tagService;
     
     // public UserBookTagService(BookMapper bookMapper,TagMapper tagMapper,UserBookTagMapper userBookTagMapper){
     //     this.tagMapper = tagMapper;
@@ -275,4 +279,67 @@ public class UserBookTagServiceImpl
         return finalPage.setRecords(reslut);
 
     }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void bindTagsToBook(Long bookId, List<String> inputTagNames) {
+        if (inputTagNames == null || inputTagNames.isEmpty()) return;
+
+        Long userId = BaseContext.getCurrentId();
+
+        // 去重并过滤空字符串
+        List<String> cleanNames = inputTagNames.stream()
+                .map(String::trim)
+                .filter(name -> !name.isEmpty())
+                .distinct()
+                .toList();
+
+        // -------------------------------------------------------------
+        // 步骤 1：【一次性批量查询】查出数据库里已经存在的标签
+        // -------------------------------------------------------------
+        List<TagInfo> existingTags = tagMapper.selectList(
+            new LambdaQueryWrapper<TagInfo>().in(TagInfo::getName, cleanNames)
+        );
+
+        // 用 Map 存起来，方便后面快速对比和取 ID  <TagName, TagId>
+        Map<String, Long> tagNameIdMap = existingTags.stream()
+                .collect(Collectors.toMap(TagInfo::getName, TagInfo::getId));
+
+        // -------------------------------------------------------------
+        // 步骤 2：【找出缺失的，批量补全】找出数据库里没有的新标签
+        // -------------------------------------------------------------
+        List<TagInfo> newTagsToInsert = new ArrayList<>();
+        for (String name : cleanNames) {
+            if (!tagNameIdMap.containsKey(name)) { // 数据库里没有
+                TagInfo newTag = new TagInfo();
+                newTag.setName(name);
+                newTag.setUploader(userId);
+                newTagsToInsert.add(newTag);
+            }
+        }
+
+        // 如果有新标签，批量插入数据库
+        if (!newTagsToInsert.isEmpty()) {
+            tagService.saveBatch(newTagsToInsert); // MyBatis-Plus 批量插入
+            // 插入后，MyBatis-Plus 会自动把生成的 ID 回写到 newTag 对象里
+            for (TagInfo tag : newTagsToInsert) {
+                tagNameIdMap.put(tag.getName(), tag.getId()); // 把新标签的 ID 也收集起来
+            }
+        }
+
+        // -------------------------------------------------------------
+        // 步骤 3：【统一批量绑定】此时所有标签的 ID 都齐了，批量写关联表
+        // -------------------------------------------------------------
+        List<UserBookTagRelation> relations = tagNameIdMap.values().stream().map(
+            tagId -> {
+            UserBookTagRelation relation = new UserBookTagRelation();
+            relation.setBookId(bookId);
+            relation.setTagId(tagId);
+            relation.setUserId(userId);
+            return relation;
+        }).toList();
+
+
+        this.saveBatch(relations); // 一次性批量写入关联表
+}
+    
 }

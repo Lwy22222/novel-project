@@ -10,7 +10,9 @@ import com.booklist.novel.model.response.BookVO;
 public interface IBookService extends IService<BookInfo>{
 
     // 注册书籍
-    public int registerBook(String title,String author);
+    // public int registerBook(String title,String author);
+
+    public int registerBook(BookDOT book);
 
     // 编辑书籍
     public int editeBook(Long id,BookDOT book);
