@@ -9,14 +9,14 @@ import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StreamUtils;
 
+import com.booklist.common.dto.BookMetaDTO;
 import com.example.novel_ai_service.Service.IBookAiService;
 import com.example.novel_ai_service.Service.ILLMService;
-import com.example.novel_ai_service.model.DTO.BookMetaDTO;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import tools.jackson.databind.ObjectMapper;
 
 @Service
 @Slf4j

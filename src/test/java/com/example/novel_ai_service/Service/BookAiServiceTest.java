@@ -7,7 +7,7 @@ import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
-import com.example.novel_ai_service.model.DTO.BookMetaDTO;
+import com.booklist.common.dto.BookMetaDTO;
 
 import static org.junit.jupiter.api.Assertions.*;
 

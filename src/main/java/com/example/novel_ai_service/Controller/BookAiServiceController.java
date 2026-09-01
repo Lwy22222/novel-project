@@ -1,13 +1,12 @@
 package com.example.novel_ai_service.Controller;
 
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.example.novel_ai_service.Service.IBookAiService;
-import com.example.novel_ai_service.model.DTO.BookMetaDTO;
+import com.booklist.common.dto.BookMetaDTO;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

@@ -32,7 +32,8 @@ public class LLMServiceImpl implements ILLMService {
         headers.set("Authorization", "Bearer " + apiKey);
 
         Map<String, Object> requestBody = new HashMap<>();
-        requestBody.put("model", "deepseek-chat"); 
+        requestBody.put("model", "deepseek-chat");
+        requestBody.put("temperature", 0.0);
 
         // 1. 动态组装 messages
         List<Map<String, String>> messages = new ArrayList<>();
