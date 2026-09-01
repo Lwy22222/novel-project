@@ -12,7 +12,7 @@ import com.booklist.novel.common.result.ResultCode;
 import com.booklist.novel.entity.BookInfo;
 import com.booklist.novel.entity.UserBookTagRelation;
 import com.booklist.novel.model.request.BookDOT;
-import com.booklist.novel.model.request.BookMetaDTO;
+import com.booklist.common.dto.BookMetaDTO;
 import com.booklist.novel.model.request.UserBookInteractionCreateDTO;
 import com.booklist.novel.model.request.UserBookInteractionUpdateDTO;
 import com.booklist.novel.model.response.BookListVO;

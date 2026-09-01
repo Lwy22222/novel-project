@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.booklist.novel.entity.BookInfo;
 import com.booklist.novel.model.request.BookDOT;
-import com.booklist.novel.model.request.BookMetaDTO;
 import com.booklist.novel.model.response.BookListVO;
 import com.booklist.novel.model.response.BookVO;
 

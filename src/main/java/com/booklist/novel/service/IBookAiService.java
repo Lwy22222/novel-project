@@ -1,6 +1,6 @@
 package com.booklist.novel.service;
 
-import com.booklist.novel.model.request.BookMetaDTO;
+import com.booklist.common.dto.BookMetaDTO;
 
 public interface IBookAiService {
 

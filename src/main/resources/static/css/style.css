@@ -1,0 +1,72 @@
+:root {
+  --bg: #f3efe6;
+  --ink: #24180f;
+  --accent: #b5471d;
+  --paper: #fffdf8;
+  --line: #e4d8c6;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+.topbar {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 12px 20px;
+  background: #2b1a12;
+  color: #fff;
+}
+.brand { font-weight: 700; font-size: 20px; letter-spacing: 2px; }
+nav { display: flex; gap: 6px; flex: 1; }
+.nav-btn, .tab, button {
+  border: 0;
+  background: #eee6d8;
+  color: var(--ink);
+  padding: 8px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.nav-btn.active, .tab.active, button[type="submit"] { background: var(--accent); color: #fff; }
+.user-slot { font-size: 13px; display: flex; gap: 8px; align-items: center; }
+main { max-width: 920px; margin: 0 auto; padding: 20px; }
+.panel h2 { margin-top: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.stack { display: flex; flex-direction: column; gap: 8px; max-width: 360px; }
+input, select {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+.card, .book {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+}
+.book { display: flex; gap: 14px; cursor: pointer; }
+.cover {
+  width: 64px;
+  height: 88px;
+  background: linear-gradient(160deg, #d9b48a, #8c4a2f);
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.muted { color: #6b5b4b; font-size: 13px; }
+.hint { color: #6b5b4b; font-size: 13px; }
+.toast {
+  background: #fff3cd;
+  border: 1px solid #e6d089;
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.toast.error { background: #fde8e8; border-color: #e7b0b0; }
+.hidden { display: none !important; }
+.ghost { background: transparent; border: 1px solid var(--line); }
+.pager { justify-content: center; }
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; }
