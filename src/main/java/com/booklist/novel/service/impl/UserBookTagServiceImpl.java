@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,6 +18,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.booklist.novel.common.context.BaseContext;
 import com.booklist.novel.common.exception.BussinessException;
 import com.booklist.novel.common.result.ResultCode;
+import com.booklist.novel.constant.RedisKeyConstants;
 import com.booklist.novel.entity.BookInfo;
 import com.booklist.novel.entity.TagInfo;
 import com.booklist.novel.entity.UserBookTagRelation;
@@ -68,6 +70,7 @@ public class UserBookTagServiceImpl
     private final TagMapper tagMapper;
     private final UserBookTagMapper userBookTagMapper;
     private final ITagService tagService;
+    private final RedisTemplate redisTemplate;
     
     // public UserBookTagService(BookMapper bookMapper,TagMapper tagMapper,UserBookTagMapper userBookTagMapper){
     //     this.tagMapper = tagMapper;
@@ -110,6 +113,7 @@ public class UserBookTagServiceImpl
         if (result <= 0){
             throw new BussinessException(ResultCode.USER_BOOK_TAG_ERROR);
         }
+        redisTemplate.delete(RedisKeyConstants.buildOneBookTagKey(bookId));
         return true;
     }
 

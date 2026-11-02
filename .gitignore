@@ -31,3 +31,7 @@ build/
 
 ### VS Code ###
 .vscode/
+
+# 版权小说原文，禁止入库
+src/main/resources/book/
+/data/book/

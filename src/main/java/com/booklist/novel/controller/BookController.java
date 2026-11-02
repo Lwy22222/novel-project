@@ -57,7 +57,7 @@ public class BookController {
             @RequestParam(value = "bookName", required = true) String bookName,
             @RequestParam(value = "author", required = false) String author) {
         
-        // 直接调用你在 Service 里写好的那个方法！
+        // 直接调用在 Service 里写好的那个方法！
         BookMetaDTO draft = iBookAiService.getAiDraft(bookName, author);
         
         // 封装统一返回对象（请根据你项目实际的 Result 类调整，比如 Result.success(draft)）

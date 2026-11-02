@@ -114,6 +114,13 @@ public class TagServiceImpl
         return result;
     }
 
+    // public List<TagVO> selectAllTags(){
+    //     LambdaQueryWrapper<TagInfo> wrapper = new LambdaQueryWrapper<>();
+    //     wrapper.eq(1, TagInfo::getStatus,);
+    // }
+
+
+
 
     
 }
