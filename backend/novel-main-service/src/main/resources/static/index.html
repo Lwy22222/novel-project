@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>书架 Bookshell</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">书架</div>
+    <nav>
+      <button data-view="list" class="nav-btn active">书单</button>
+      <button data-view="add" class="nav-btn">上传</button>
+      <button data-view="tags" class="nav-btn">标签</button>
+      <button data-view="mine" class="nav-btn">我的打标</button>
+    </nav>
+    <div id="user-slot" class="user-slot"></div>
+  </header>
+
+  <main>
+    <p id="toast" class="toast hidden"></p>
+
+    <section id="view-auth" class="panel hidden">
+      <h2>登录 / 注册</h2>
+      <div class="tabs">
+        <button id="tab-login" class="tab active">登录</button>
+        <button id="tab-register" class="tab">注册</button>
+      </div>
+      <form id="form-login" class="stack">
+        <input name="userName" placeholder="登录名（昵称+用户id）" required />
+        <input name="password" type="password" placeholder="密码" required />
+        <button type="submit">登录</button>
+      </form>
+      <form id="form-register" class="stack hidden">
+        <input name="nickName" placeholder="昵称" required />
+        <input name="password" type="password" placeholder="密码" required />
+        <button type="submit">注册</button>
+      </form>
+      <p class="hint">注册成功后请用返回的登录名登录。游客也可以先逛书单。</p>
+      <button id="btn-guest" class="ghost">先逛书单</button>
+    </section>
+
+    <section id="view-list" class="panel">
+      <form id="form-search" class="row">
+        <input name="title" placeholder="书名" />
+        <input name="author" placeholder="作者" />
+        <button type="submit">搜索</button>
+      </form>
+      <div id="book-list"></div>
+      <div class="row pager">
+        <button id="prev-page">上一页</button>
+        <span id="page-info">1 / 1</span>
+        <button id="next-page">下一页</button>
+      </div>
+    </section>
+
+    <section id="view-detail" class="panel hidden">
+      <button id="btn-back" class="ghost">返回书单</button>
+      <div id="book-detail"></div>
+      <div id="bind-tag" class="card hidden">
+        <h3>给这本书打标签</h3>
+        <div class="row">
+          <input id="bind-tag-name" placeholder="搜标签名" />
+          <button id="btn-search-bind-tag">搜索</button>
+          <select id="bind-tag-select"><option value="">选择标签</option></select>
+          <button id="btn-bind-tag">添加</button>
+        </div>
+      </div>
+      <div id="add-interaction" class="card hidden">
+        <h3>写一条互动</h3>
+        <div class="row">
+          <select id="reading-status">
+            <option value="1">已读</option>
+            <option value="0">弃文</option>
+          </select>
+          <select id="is-recommended">
+            <option value="1">推荐</option>
+            <option value="0">不推荐</option>
+          </select>
+          <input id="one-sentence" maxlength="150" placeholder="一句话点评" />
+          <button id="btn-add-interaction">提交</button>
+        </div>
+      </div>
+      <h3>大家的互动</h3>
+      <div id="interaction-list"></div>
+    </section>
+
+    <section id="view-add" class="panel hidden">
+      <h2>上传一本书</h2>
+      <form id="form-add-book" class="stack">
+        <input name="title" placeholder="书名" required />
+        <input name="author" placeholder="作者" required />
+        <button type="submit">提交</button>
+      </form>
+    </section>
+
+    <section id="view-tags" class="panel hidden">
+      <h2>标签</h2>
+      <form id="form-tag-search" class="row">
+        <input name="name" placeholder="标签名（可留空查全部）" />
+        <button type="submit">查询</button>
+      </form>
+      <form id="form-add-tag" class="row hidden">
+        <input name="name" placeholder="新标签名" required />
+        <input name="description" placeholder="描述" />
+        <button type="submit">新建</button>
+      </form>
+      <div id="tag-list"></div>
+      <h3>该标签下的书</h3>
+      <div id="tag-books"></div>
+    </section>
+
+    <section id="view-mine" class="panel hidden">
+      <h2>我打过的标签</h2>
+      <div id="mine-list"></div>
+    </section>
+  </main>
+  <script src="/js/app.js"></script>
+</body>
+</html>
