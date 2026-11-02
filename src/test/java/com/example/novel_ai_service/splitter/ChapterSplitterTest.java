@@ -108,7 +108,7 @@ class ChapterSplitterTest {
 
     private static Path poyunPath() {
         return Path.of(System.getProperty("user.dir"))
-                .resolve("../novel-main-service/src/main/resources/book/《破云》作者：淮上.txt")
+                .resolve("data/book/《破云》作者：淮上.txt")
                 .normalize();
     }
 }

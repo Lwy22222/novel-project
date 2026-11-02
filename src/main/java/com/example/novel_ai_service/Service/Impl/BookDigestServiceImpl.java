@@ -1,6 +1,7 @@
 package com.example.novel_ai_service.Service.Impl;
 
 import java.io.IOException;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -12,7 +13,6 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StreamUtils;
@@ -44,7 +44,7 @@ public class BookDigestServiceImpl implements IBookDigestService {
 
     private final ILLMService llmService;
 
-    @Value("${book.source-dir:src/main/resources/book}")
+    @Value("${book.source-dir:./data/book}")
     private String sourceDir;
 
     @Value("${book.digest.output-dir:./data/digests}")
@@ -245,10 +245,10 @@ public class BookDigestServiceImpl implements IBookDigestService {
             try {
                 String json = extractJson(callLlm(digestSystemPrompt, userPrompt, true));
                 BookDigestDTO digest = objectMapper.readValue(json, BookDigestDTO.class);
-                if (digest != null && StringUtils.hasText(digest.getSearchDigest())) {
+                if (isDigestUsable(digest)) {
                     return digest;
                 }
-                last = new IllegalStateException("结构化摘要缺少 search_digest");
+                last = new IllegalStateException("结构化摘要缺少 search_digest 或 CP 人设字段");
             } catch (Exception e) {
                 last = e;
                 log.warn("【BookDigestService】解析全书 JSON 失败，第 {} 次: {}", attempt, e.getMessage());
@@ -257,24 +257,66 @@ public class BookDigestServiceImpl implements IBookDigestService {
         throw new RuntimeException("生成结构化摘要失败", last);
     }
 
+    private static boolean isDigestUsable(BookDigestDTO digest) {
+        if (digest == null || !StringUtils.hasText(digest.getSearchDigest())) {
+            return false;
+        }
+        BookDigestDTO.CharacterDynamics dynamics = digest.getCharacterDynamics();
+        return dynamics != null
+                && StringUtils.hasText(dynamics.getCpPattern())
+                && StringUtils.hasText(dynamics.getInteractionStyle());
+    }
+
     private void normalizeDigest(BookDigestDTO digest, String fallbackTitle) {
         if (!StringUtils.hasText(digest.getBookTitle()) && StringUtils.hasText(fallbackTitle)) {
             digest.setBookTitle(fallbackTitle);
         }
-        if (digest.getTags() == null) {
-            digest.setTags(new ArrayList<>());
+        if (digest.getGenresAndTags() == null) {
+            digest.setGenresAndTags(new ArrayList<>());
+        }
+        if (digest.getCharacterDynamics() == null) {
+            digest.setCharacterDynamics(new BookDigestDTO.CharacterDynamics());
+        }
+        if (digest.getCharacterDynamics().getCharacterTropes() == null) {
+            digest.getCharacterDynamics().setCharacterTropes(new ArrayList<>());
+        }
+        if (digest.getCharacterDynamics().getCpPattern() == null) {
+            digest.getCharacterDynamics().setCpPattern("");
+        }
+        if (digest.getCharacterDynamics().getInteractionStyle() == null) {
+            digest.getCharacterDynamics().setInteractionStyle("");
         }
         if (digest.getCharacterProfiles() == null) {
-            digest.setCharacterProfiles(new LinkedHashMap<>());
+            digest.setCharacterProfiles(new BookDigestDTO.CharacterProfiles());
         }
-        digest.getCharacterProfiles().putIfAbsent("主角", "");
-        digest.getCharacterProfiles().putIfAbsent("主要配角", "");
-        digest.getCharacterProfiles().putIfAbsent("反派/对立阵营", "");
+        if (digest.getCharacterProfiles().getProtagonists() == null) {
+            digest.getCharacterProfiles().setProtagonists(new ArrayList<>());
+        }
+        for (BookDigestDTO.Protagonist protagonist : digest.getCharacterProfiles().getProtagonists()) {
+            if (protagonist.getPersonalityTraits() == null) {
+                protagonist.setPersonalityTraits(new ArrayList<>());
+            }
+            if (protagonist.getTropeLabels() == null) {
+                protagonist.setTropeLabels(new ArrayList<>());
+            }
+            if (protagonist.getName() == null) {
+                protagonist.setName("");
+            }
+            if (protagonist.getRoleType() == null) {
+                protagonist.setRoleType("");
+            }
+            if (protagonist.getSummary() == null) {
+                protagonist.setSummary("");
+            }
+        }
+        if (digest.getCharacterProfiles().getSupportingCharacters() == null) {
+            digest.getCharacterProfiles().setSupportingCharacters("");
+        }
+        if (digest.getCharacterProfiles().getAntagonists() == null) {
+            digest.getCharacterProfiles().setAntagonists("");
+        }
         if (digest.getPlotSummary() == null) {
             digest.setPlotSummary(new BookDigestDTO.PlotSummary());
-        }
-        if (digest.getEndingSummary() == null) {
-            digest.setEndingSummary("");
         }
         if (digest.getSearchDigest() == null) {
             digest.setSearchDigest("");
@@ -284,46 +326,38 @@ public class BookDigestServiceImpl implements IBookDigestService {
     private Path resolveBookFile(String fileName) {
         Path dir = resolveSourceDir();
         if (StringUtils.hasText(fileName)) {
-            Path target = dir.resolve(fileName.trim()).normalize();
-            if (!target.startsWith(dir.normalize())) {
-                throw new IllegalArgumentException("非法文件路径");
-            }
-            if (!Files.isRegularFile(target)) {
-                throw new IllegalArgumentException("找不到小说文件: " + fileName);
-            }
-            return target;
-        }
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.txt")) {
-            for (Path path : stream) {
-                if (Files.isRegularFile(path)) {
-                    return path;
+            String requested = fileName.trim();
+            if (requested.contains("..") || requested.contains("/") || requested.contains("\\")) {
+                Path target = dir.resolve(requested).normalize();
+                if (!isSafeChild(target, dir)) {
+                    throw new IllegalArgumentException("非法文件路径");
                 }
             }
-        } catch (IOException e) {
-            throw new RuntimeException("扫描小说源目录失败: " + dir, e);
+            return findNamedTxt(dir, requested).orElseThrow(() -> new IllegalArgumentException(
+                    "找不到小说文件: " + requested + "。源目录: " + dir.toAbsolutePath()
+                            + "，现有文件: " + listTxtNames(dir)));
         }
-        throw new IllegalArgumentException("源目录中没有 txt 小说文件: " + dir.toAbsolutePath());
+        return firstTxt(dir).orElseThrow(() -> new IllegalArgumentException(
+                "源目录中没有 txt 小说文件: " + dir.toAbsolutePath()
+                        + "，现有文件: " + listTxtNames(dir)));
     }
 
     /**
-     * 相对路径是相对 JVM 工作目录（user.dir）解析的，不是相对 application.properties。
-     * 启动目录不同时，配置值很容易指到一个不存在的位置，因此会再尝试常见模块路径和 classpath:book。
+     * 不依赖启动工作目录：从配置、user.dir、代码所在位置向上找带 txt 的 data/book。
      */
     private Path resolveSourceDir() {
         List<Path> tried = new ArrayList<>();
         for (Path candidate : sourceDirCandidates()) {
-            if (!tried.contains(candidate)) {
-                tried.add(candidate);
-            }
-            if (Files.isDirectory(candidate)) {
-                log.info("【BookDigestService】命中小说源目录: {}", candidate);
-                return candidate;
+            addCandidate(tried, candidate);
+            if (containsTxt(candidate)) {
+                log.info("【BookDigestService】命中小说源目录: {}", candidate.toAbsolutePath());
+                return candidate.toAbsolutePath().normalize();
             }
         }
         throw new IllegalArgumentException(
-                "小说源目录不存在。book.source-dir=[" + sourceDir + "], user.dir=["
+                "小说源目录不存在或里面没有 txt。book.source-dir=[" + sourceDir + "], user.dir=["
                         + System.getProperty("user.dir") + "], 已尝试: " + tried
-                        + "。相对路径会跟启动目录走，Windows 绝对路径请用正斜杠，例如 D:/Users/.../book");
+                        + "。请把小说放到 novel-ai-service/data/book/");
     }
 
     private List<Path> sourceDirCandidates() {
@@ -334,24 +368,122 @@ public class BookDigestServiceImpl implements IBookDigestService {
             Path raw = Path.of(configured);
             addCandidate(candidates, raw.isAbsolute() ? raw : userDir.resolve(raw));
         }
-        addCandidate(candidates, userDir.resolve("src/main/resources/book"));
-        addCandidate(candidates, userDir.resolve("novel-ai-service/src/main/resources/book"));
-        addCandidate(candidates, userDir.resolve("novel-main-service/src/main/resources/book"));
-        addCandidate(candidates, userDir.resolve("noval/novel-ai-service/src/main/resources/book"));
-        addCandidate(candidates, userDir.resolve("noval/novel-main-service/src/main/resources/book"));
-        addCandidate(candidates, userDir.resolve("../novel-ai-service/src/main/resources/book"));
-        addCandidate(candidates, userDir.resolve("../novel-main-service/src/main/resources/book"));
-        addCandidate(candidates, userDir.resolve("../noval/novel-ai-service/src/main/resources/book"));
-        addCandidate(candidates, userDir.resolve("../noval/novel-main-service/src/main/resources/book"));
-        try {
-            Resource classpathBook = new ClassPathResource("book");
-            if (classpathBook.exists()) {
-                addCandidate(candidates, classpathBook.getFile().toPath());
+        for (Path start : discoveryStarts(userDir)) {
+            Path current = start;
+            for (int i = 0; i < 8 && current != null; i++) {
+                addCandidate(candidates, current.resolve("data/book"));
+                addCandidate(candidates, current.resolve("novel-ai-service/data/book"));
+                addCandidate(candidates, current.resolve("noval/novel-ai-service/data/book"));
+                current = current.getParent();
             }
-        } catch (IOException ignored) {
-            // 打成 jar 后 classpath 目录无法转成 File，忽略即可
         }
         return candidates;
+    }
+
+    private List<Path> discoveryStarts(Path userDir) {
+        List<Path> starts = new ArrayList<>();
+        addCandidate(starts, userDir);
+        Path codeLocation = codeSourcePath();
+        if (codeLocation != null) {
+            addCandidate(starts, Files.isDirectory(codeLocation) ? codeLocation : codeLocation.getParent());
+        }
+        return starts;
+    }
+
+    private Path codeSourcePath() {
+        try {
+            URL location = BookDigestServiceImpl.class.getProtectionDomain().getCodeSource().getLocation();
+            if (location == null) {
+                return null;
+            }
+            return Path.of(location.toURI());
+        } catch (Exception e) {
+            log.debug("无法从代码位置解析模块目录: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private Optional<Path> findNamedTxt(Path dir, String requested) {
+        Path exact = dir.resolve(requested).normalize();
+        if (isSafeChild(exact, dir) && Files.isRegularFile(exact)) {
+            return Optional.of(exact);
+        }
+        String withExt = requested.toLowerCase().endsWith(".txt") ? requested : requested + ".txt";
+        Path asTxt = dir.resolve(withExt).normalize();
+        if (isSafeChild(asTxt, dir) && Files.isRegularFile(asTxt)) {
+            return Optional.of(asTxt);
+        }
+        String needle = stripBookDecorations(requested);
+        Path matched = null;
+        int hits = 0;
+        for (Path path : listTxtFiles(dir)) {
+            String name = stripBookDecorations(path.getFileName().toString());
+            if (name.contains(needle) || needle.contains(name)) {
+                hits++;
+                matched = path;
+            }
+        }
+        if (hits == 1) {
+            return Optional.of(matched);
+        }
+        return Optional.empty();
+    }
+
+    private Optional<Path> firstTxt(Path dir) {
+        List<Path> files = listTxtFiles(dir);
+        return files.isEmpty() ? Optional.empty() : Optional.of(files.get(0));
+    }
+
+    private List<Path> listTxtFiles(Path dir) {
+        List<Path> files = new ArrayList<>();
+        if (!Files.isDirectory(dir)) {
+            return files;
+        }
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.txt")) {
+            for (Path path : stream) {
+                if (Files.isRegularFile(path)) {
+                    files.add(path);
+                }
+            }
+        } catch (IOException e) {
+            throw new RuntimeException("扫描小说源目录失败: " + dir, e);
+        }
+        return files;
+    }
+
+    private String listTxtNames(Path dir) {
+        List<String> names = new ArrayList<>();
+        for (Path path : listTxtFiles(dir)) {
+            names.add(path.getFileName().toString());
+        }
+        return names.isEmpty() ? "（无）" : names.toString();
+    }
+
+    private static boolean containsTxt(Path dir) {
+        if (!Files.isDirectory(dir)) {
+            return false;
+        }
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.txt")) {
+            return stream.iterator().hasNext();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static boolean isSafeChild(Path target, Path dir) {
+        Path base = dir.toAbsolutePath().normalize();
+        Path file = target.toAbsolutePath().normalize();
+        return file.startsWith(base);
+    }
+
+    static String stripBookDecorations(String name) {
+        if (name == null) {
+            return "";
+        }
+        String stripped = name.replaceAll("(?i)\\.txt$", "");
+        stripped = stripped.replace("《", "").replace("》", "");
+        stripped = stripped.replaceAll("作者[:：].*$", "");
+        return stripped.trim();
     }
 
     private static void addCandidate(List<Path> candidates, Path path) {

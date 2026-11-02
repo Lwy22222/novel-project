@@ -86,9 +86,10 @@ class BookDigestServiceImplUnitTest {
         BookDigestDTO result = digestService.generateDigest("《测试小说》作者：测试.txt", null);
 
         assertEquals("测试小说", result.getBookTitle());
-        assertEquals(3, result.getTags().size());
-        assertTrue(result.getCharacterProfiles().containsKey("主角"));
-        assertTrue(result.getCharacterProfiles().containsKey("反派/对立阵营"));
+        assertEquals(4, result.getGenresAndTags().size());
+        assertEquals("猫系受 x 犬系攻", result.getCharacterDynamics().getCpPattern());
+        assertTrue(result.getCharacterDynamics().getCharacterTropes().contains("矜贵猫猫"));
+        assertEquals(2, result.getCharacterProfiles().getProtagonists().size());
         assertTrue(result.getSearchDigest().length() >= 10);
         assertTrue(Files.isRegularFile(outputDir.resolve("测试小说.json")));
         assertTrue(Files.isRegularFile(outputDir.resolve("测试小说.chapters.json")));
@@ -164,6 +165,19 @@ class BookDigestServiceImplUnitTest {
     }
 
     @Test
+    @DisplayName("只传书名时也能匹配《书名》作者：xxx.txt")
+    void generateDigestMatchesByBookTitle() {
+        when(llmService.generate(anyString(), anyString(), eq(false)))
+                .thenReturn("章摘要");
+        when(llmService.generate(anyString(), anyString(), eq(true)))
+                .thenReturn(validDigestJson());
+
+        BookDigestDTO result = digestService.generateDigest("测试小说", 1);
+
+        assertEquals("测试小说", result.getBookTitle());
+    }
+
+    @Test
     @DisplayName("拒绝跳出源目录的文件名")
     void rejectsPathTraversal() {
         IllegalArgumentException exception = assertThrows(
@@ -193,19 +207,40 @@ class BookDigestServiceImplUnitTest {
         return """
                 {
                   "book_title": "测试小说",
-                  "tags": ["修真", "热血", "HE"],
+                  "genres_and_tags": ["修真", "强强", "HE", "救赎"],
+                  "character_dynamics": {
+                    "cp_pattern": "猫系受 x 犬系攻",
+                    "character_tropes": ["矜贵猫猫", "忠诚大狗", "护短攻"],
+                    "interaction_style": "攻极尽宠溺护短，受表面疏离只在对方面前卸力。"
+                  },
                   "character_profiles": {
-                    "主角": "林深，坚韧的少年修士",
-                    "主要配角": "苏晚，同门师妹",
-                    "反派/对立阵营": "魔宗宗主，企图破境"
+                    "protagonists": [
+                      {
+                        "name": "林深",
+                        "role_type": "主攻",
+                        "personality_traits": ["坚韧", "护短"],
+                        "trope_labels": ["忠诚大狗"],
+                        "summary": "少年修士，把苏晚护在身前。"
+                      },
+                      {
+                        "name": "苏晚",
+                        "role_type": "主受",
+                        "personality_traits": ["清冷", "依赖"],
+                        "trope_labels": ["矜贵猫猫"],
+                        "summary": "同门师妹，只对林深露出软肋。"
+                      }
+                    ],
+                    "supporting_characters": "同门师兄弟",
+                    "antagonists": "魔宗宗主"
                   },
                   "plot_summary": {
-                    "beginning": "林深入秘境修炼",
-                    "development": "与苏晚对抗魔宗",
-                    "climax": "秘境崩塌，封印魔宗"
+                    "core_conflict": "正魔对峙下两人把命交给彼此",
+                    "beginning": "秘境相遇",
+                    "development": "并肩时关系升温",
+                    "climax": "秘境崩塌时互相托底",
+                    "ending": "结为道侣，HE"
                   },
-                  "ending_summary": "林深封印魔宗并与苏晚结为道侣，HE",
-                  "search_digest": "林深性格坚韧，核心玩法为秘境修炼与正魔对抗，主要矛盾是魔宗破境，最终封印魔宗并收获感情线 HE。这段检索摘要用于验证字段存在。"
+                  "search_digest": "猫系受苏晚 x 犬系攻林深，秘境里把软肋交给对方，最终 HE。这段检索摘要用于验证字段存在。"
                 }
                 """;
     }

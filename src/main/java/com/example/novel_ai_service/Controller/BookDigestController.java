@@ -23,7 +23,8 @@ public class BookDigestController {
     private final IBookDigestService bookDigestService;
 
     /**
-     * 读取 book 目录中的 txt，按章切分并生成结构化摘要 JSON。
+     * 读取本地 data/book 中的 txt，按章切分并生成结构化摘要 JSON。
+     * fileName 可省略，或只传书名（如 破云），不必写全《破云》作者：淮上.txt。
      *
      * @param fileName    文件名，缺省时处理目录中第一个 txt
      * @param maxChapters 仅处理前 N 章，便于试跑；缺省则处理全书
