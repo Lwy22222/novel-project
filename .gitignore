@@ -15,7 +15,7 @@ Thumbs.db
 !.env.example
 
 # 小说原文与 AI 生成的章节/摘要数据
-noval/data/
+backend/data/
 **/src/main/resources/book/
 
 # 草稿
