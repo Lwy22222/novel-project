@@ -1,16 +1,12 @@
 package com.booklist.novel.service.impl;
 
-
-
-
 import java.time.Duration;
-import java.time.LocalDate;
+
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import org.apache.commons.lang3.ObjectUtils.Null;
-import org.springframework.beans.factory.annotation.Autowired;
+
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -34,6 +30,7 @@ import com.booklist.novel.model.response.BookTagVO;
 import com.booklist.novel.service.IBookService;
 import com.booklist.novel.service.IUserBookTagService;
 
+import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 
@@ -45,26 +42,31 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Service
 @Slf4j
+@AllArgsConstructor
 public class BookServiceImpl 
             extends ServiceImpl<BookMapper,BookInfo>
             implements IBookService{
 
     // private final BookTagVO bookTagVO;
 
-    @Autowired
-    private BookMapper bookMapper;
 
-    @Autowired
-    private RedisTemplate<String, Object> redisTemplate;
+    private final BookMapper bookMapper;
 
-    @Autowired
-    private UserBookTagMapper userBookTagMapper;
+
+    private final RedisTemplate<String, Object> redisTemplate;
+
+
+    private final UserBookTagMapper userBookTagMapper;
     
-    @Autowired
-    private StringRedisTemplate stringRedisTemplate;
 
-    @Autowired
-    private IUserBookTagService userBookTagService;
+    private final StringRedisTemplate stringRedisTemplate;
+
+
+    private final IUserBookTagService userBookTagService;
+
+
+    // private final StringRedisTemplate stringRedisTemplate;
+
     
     @Override
     @Transactional(rollbackFor = Exception.class)

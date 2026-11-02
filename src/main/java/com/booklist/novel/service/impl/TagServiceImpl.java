@@ -3,7 +3,6 @@ package com.booklist.novel.service.impl;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -17,16 +16,19 @@ import com.booklist.novel.model.request.TagDOT;
 import com.booklist.novel.model.response.TagVO;
 import com.booklist.novel.service.ITagService;
 
+import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Service
 @Slf4j
+@AllArgsConstructor
 public class TagServiceImpl
             extends ServiceImpl<TagMapper,TagInfo>
             implements ITagService {
 
-    @Autowired
-    TagMapper tagMapper; 
+    // @Autowired
+    // TagMapper tagMapper;
+    private final TagMapper tagMapper;
 
     public Boolean addTag(TagInfo tag){
         Long userId = BaseContext.getCurrentId();
