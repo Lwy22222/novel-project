@@ -1,0 +1,5 @@
+/mvnw text eol=lf
+*.cmd text eol=crlf
+
+# 自动处理所有文本文件，提交时统一强制转换为 LF
+* text=auto eol=lf
