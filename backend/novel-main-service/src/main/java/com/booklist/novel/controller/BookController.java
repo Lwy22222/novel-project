@@ -9,7 +9,6 @@ import com.booklist.novel.annotation.NoAuth;
 import com.booklist.novel.common.exception.BussinessException;
 import com.booklist.novel.common.result.Result;
 import com.booklist.novel.common.result.ResultCode;
-import com.booklist.novel.entity.BookInfo;
 import com.booklist.novel.entity.UserBookTagRelation;
 import com.booklist.novel.model.request.BookDOT;
 import com.booklist.common.dto.BookMetaDTO;

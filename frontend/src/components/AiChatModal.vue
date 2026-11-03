@@ -1,8 +1,8 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Sparkles, X } from '@lucide/vue'
 import BookCover from './BookCover.vue'
-import { suggestBooks } from '../api/book'
+import { searchBooksByAi } from '../api/book'
 import { useAiChat } from '../composables/useAiChat'
 
 const { visible, draft, close } = useAiChat()
@@ -10,11 +10,34 @@ const inputRef = ref(null)
 const asked = ref('')
 const prompts = ['悬疑', '轻松', '科幻', '三体']
 
-const results = computed(() => (asked.value ? suggestBooks(asked.value) : []))
+const results = ref([])
+const loading = ref(false)
+const error = ref('')
+
+async function ask(text = draft.value) {
+  const query = text.trim()
+  if (!query) return
+
+  draft.value = query
+  asked.value = query
+  loading.value = true
+  error.value = ''
+  results.value = []
+
+  try {
+    results.value = await searchBooksByAi(query)
+  } catch (err) {
+    error.value = err.message || '找书失败，请稍后重试'
+  } finally {
+    loading.value = false
+  }
+}
 
 watch(visible, async (open) => {
   if (!open) return
   asked.value = ''
+  results.value = []
+  error.value = ''
   await nextTick()
   inputRef.value?.focus()
 })
@@ -90,10 +113,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
         </form>
 
         <ul v-if="results.length" class="mt-5 space-y-2">
-          <li
-            v-for="book in results"
-            :key="book.id"
-            class="flex gap-3 rounded-2xl bg-paper p-3"
+        <li v-for="book in results" :key="book.id">
+          <RouterLink
+            :to="{ name: 'detail', params: { id: book.id } }"
+            class="flex gap-3 rounded-2xl bg-paper p-3 transition hover:bg-sand/60"
+            @click="close"
           >
             <BookCover
               class="h-16 w-12 shrink-0 rounded-lg"
@@ -108,7 +132,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
               <p class="text-xs text-muted">{{ book.author }} · {{ book.category }}</p>
               <p class="mt-1 line-clamp-2 text-sm leading-5 text-ink/70">{{ book.blurb }}</p>
             </div>
-          </li>
+          </RouterLink>
+        </li>
         </ul>
         <p v-else-if="asked" class="mt-5 text-sm text-muted">这句还没对上书架上的书，换个说法试试。</p>
       </section>

@@ -11,12 +11,12 @@ export function fetchTagList(name = '') {
   return http.get('/tags', { params: { name } })
 }
 
-
-function ask(text = draft.value) {
-  const query = text.trim()
-  if (!query) return
-  draft.value = query
-  asked.value = query
+export async function searchBooksByAi(query) {
+  const list = await http.get('/ai/knowledge-books', {
+    params: { q: query },
+  })
+  const rows = Array.isArray(list) ? list : []
+  return rows.map(normalizeBookListItem)
 }
 
 

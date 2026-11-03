@@ -24,7 +24,6 @@ import com.booklist.novel.mapper.UserBookTagMapper;
 import com.booklist.common.dto.BookMetaDTO;
 import com.booklist.common.dto.KnowledgeSearchHitDTO;
 import com.booklist.novel.model.response.BookListVO;
-import com.booklist.novel.model.response.BookVO;
 import com.booklist.novel.service.IBookAiService;
 
 @Service
@@ -63,11 +62,14 @@ public class BookAiServiceImpl implements IBookAiService {
     public List<BookListVO> getKnowledgeBooks(String descripion){
         Long userId = BaseContext.getCurrentId();
         if(userId == null || userId<0){
-            throw new BussinessException(ResultCode.USER_NOT_EXISTS);
+            throw new BussinessException(ResultCode.UNAUTHORIZED);
+        }
+        if (descripion == null || descripion.isBlank()) {
+            throw new BussinessException(ResultCode.INVALID_PARAMETER);
         }
         List<KnowledgeSearchHitDTO> result = aiClient.searchKnowledge(descripion, 20, null);
-        if(result == null){
-            throw new BussinessException(ResultCode.NOT_RESLUT);
+        if(result == null || result.isEmpty()){
+            return List.of();
         }
 
         Set<String> titles = new LinkedHashSet<>();
@@ -95,6 +97,9 @@ public class BookAiServiceImpl implements IBookAiService {
         }
         Map<Long,List<String>> bookIdTagMap = new HashMap<>();
         List<Map<String,Object>> rows = userBookTagMapper.selectTagNameByBookId(bookIds);
+        if (rows == null) {
+            rows = List.of();
+        }
         for (Map<String,Object> row : rows) {
             Long bookId = ((Number)row.get("book_id")).longValue();
             String tag = (String)row.get("name");
@@ -127,9 +132,5 @@ public class BookAiServiceImpl implements IBookAiService {
                             bookIdTagMap.getOrDefault(book.getId(), List.of())));
         }
         return res;
-
-    }
-
-
-    
+    }    
 }

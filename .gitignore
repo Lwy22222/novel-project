@@ -19,5 +19,6 @@ backend/data/
 **/src/main/resources/book/
 
 # 草稿
-./draft.md
+draft.md
+TODO.md
 
