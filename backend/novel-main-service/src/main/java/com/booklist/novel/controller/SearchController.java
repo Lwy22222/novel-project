@@ -13,7 +13,7 @@ import com.booklist.novel.model.response.BookListVO;
 import com.booklist.novel.service.ISearchAdvanceService;
 import com.booklist.novel.service.impl.SearchAdvanceServiceImpl;
 
-import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import org.springframework.web.bind.annotation.RequestBody;
 import lombok.AllArgsConstructor;
 
 @RestController

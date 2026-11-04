@@ -43,6 +43,22 @@ export async function fetchBooksByTag(tagId, page = 1, size = 10) {
   return pageRecords(data).map(normalizeBookListItem)
 }
 
+/** 多标签检索：对接 main-service POST /search */
+export async function searchBooksByTags(
+  { includeTagIds = [], excludeTagIds = [], matchMode = 'ALL' },
+  page = 1,
+  size = 12,
+) {
+  const data = await http.post(
+    '/search',
+    { includeTagIds, excludeTagIds, matchMode },
+    { params: { page, size } },
+  )
+  return {
+    books: pageRecords(data).map(normalizeBookListItem),
+    total: data?.total ?? 0,
+  }
+}
 
 
 /** 首页数据：对接 main-service GET /books（一次取回，再拆成热门与分类） */
