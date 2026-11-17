@@ -4,6 +4,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -22,9 +23,17 @@ public class RateLimitInterceptor implements HandlerInterceptor{
     
     @Autowired
     private RedisTemplate<String, Object> redisTemplate;
-
+    
+    @Value("${rate-limit.enabled:true}")
+    private boolean enabled;
+    
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+
+        if (!enabled) {
+            return true;
+        }
+
         // 1. 获取用户的真实 IP 地址
         String ip = request.getRemoteAddr();
         String redisKey = RedisKeyConstants.buildLimitWindowKey(ip);

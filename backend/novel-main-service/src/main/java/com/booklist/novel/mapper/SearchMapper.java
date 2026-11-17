@@ -19,18 +19,20 @@ public interface SearchMapper extends BaseMapper<BookInfo>{
 
         @Select("<script>" +
         "SELECT b.* FROM book_info b " +
-        "WHERE b.status = 1 " +
 
         // 1. 包含标签逻辑：用 EXISTS 代替 IN
         "<if test='includeTagIds != null and includeTagIds.size() > 0'>" +
         "  <bind name='tagCount' value='includeTagIds.size()'/>" +
-        "  AND EXISTS (" +
-        "    SELECT 1 FROM book_tag_relation r " +
-        "    WHERE r.book_id = b.id AND r.tag_id IN " +
+        "  INNER JOIN (" +
+        "    SELECT r.book_id FROM book_tag_relation r " +
+        "    WHERE r.tag_id IN " +
         "    <foreach collection='includeTagIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
+        "    group by r.book_id "+
         "    HAVING COUNT(DISTINCT r.tag_id) = #{tagCount}" +
-        "  ) " +
+        "  ) t ON b.id = t.book_id " +
         "</if>" +
+
+        "    where b.status = 1 "+
 
         // 2. 排除标签逻辑：用 NOT EXISTS
         "<if test='excludeTagIds != null and excludeTagIds.size() > 0'>" +
@@ -46,23 +48,22 @@ public interface SearchMapper extends BaseMapper<BookInfo>{
         IPage<BookInfo> selectPageByTagsALL(Page<BookInfo> page,
                                  @Param("includeTagIds") List<Long> includeTagIds,
                                  @Param("excludeTagIds") List<Long> excludeTagIds);
-        
-
         //ANY                         
         @Select("<script>" +
         "SELECT b.* FROM book_info b " +
-        "WHERE b.status = 1 " +
 
         // 1. 包含标签逻辑：用 EXISTS 代替 IN
         "<if test='includeTagIds != null and includeTagIds.size() > 0'>" +
         "  <bind name='tagCount' value='includeTagIds.size()'/>" +
-        "  AND EXISTS (" +
-        "    SELECT 1 FROM book_tag_relation r " +
-        "    WHERE r.book_id = b.id AND r.tag_id IN " +
+        "  inner join (" +
+        "    select r.book_id FROM book_tag_relation r " +
+        "    WHERE r.tag_id IN " +
         "    <foreach collection='includeTagIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
-        "  ) " +
+        "    group by r.book_id"+
+        "  ) t on t.book_id = b.id" +
         "</if>" +
-
+        
+        "     WHERE b.status = 1 " +
         // 2. 排除标签逻辑：用 NOT EXISTS
         "<if test='excludeTagIds != null and excludeTagIds.size() > 0'>" +
         "  AND NOT EXISTS (" +

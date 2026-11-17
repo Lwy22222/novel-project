@@ -1,0 +1,8 @@
+{
+  "source": "bookshell_perf.tag，按 use_count 排名选取。重新跑 generate_data.py 后请核对 id。",
+  "hot1": 48,
+  "hot2": 98,
+  "hot3": 102,
+  "mid": 117,
+  "cold": 156
+}
