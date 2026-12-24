@@ -20,7 +20,13 @@ public final class DigestKnowledgeMapper {
     private DigestKnowledgeMapper() {
     }
 
-    public static List<KnowledgePoint> fromDigest(BookDigestDTO digest) {
+    /**
+     * 按 MySQL 书籍 ID 拆分摘要。点 ID 从 bookId * 1000 往后排，payload 都带同一个 book_id。
+     */
+    public static List<KnowledgePoint> fromDigest(Long bookId, BookDigestDTO digest) {
+        if (bookId == null || bookId <= 0) {
+            throw new IllegalArgumentException("bookId 不能为空");
+        }
         if (digest == null) {
             throw new IllegalArgumentException("摘要不能为空");
         }
@@ -30,15 +36,14 @@ public final class DigestKnowledgeMapper {
         }
 
         List<KnowledgePoint> points = new ArrayList<>();
-        // get the BaseIdID
-        long nextId = bookBaseId(title);
+        long nextId = bookId * 1000L;
 
         String searchDigest = nullToEmpty(digest.getSearchDigest());
         nextId++;
         points.add(KnowledgePoint.builder()
                 .id(nextId)
                 .embedText(searchDigest)
-                .payload(summaryPayload(title, digest.getGenresAndTags(), searchDigest))
+                .payload(summaryPayload(bookId, title, digest.getGenresAndTags(), searchDigest))
                 .build());
 
         if (digest.getCharacterProfiles() != null && digest.getCharacterProfiles().getProtagonists() != null) {
@@ -47,7 +52,7 @@ public final class DigestKnowledgeMapper {
                     continue;
                 }
                 nextId++;
-                points.add(characterPoint(nextId, title, protagonist));
+                points.add(characterPoint(nextId, bookId, title, protagonist));
             }
         }
 
@@ -58,25 +63,13 @@ public final class DigestKnowledgeMapper {
                     continue;
                 }
                 nextId++;
-                points.add(plotPoint(nextId, title, stage, content));
+                points.add(plotPoint(nextId, bookId, title, stage, content));
             }
         }
         return points;
     }
 
-    // 多项式滚动哈希算法（Polynomial Rolling Hash） 和 数值映射逻辑（也称哈希映射或哈希散列）
-    static long bookBaseId(String bookTitle) {
-        if ("破云".equals(bookTitle)) {
-            return 1000L;
-        }
-        long value = 0;
-        for (int i = 0; i < bookTitle.length(); i++) {
-            value = (value * 31 + bookTitle.charAt(i)) & 0xffffffffL;
-        }
-        return ((value % 8000) + 2) * 1000L;
-    }
-
-    private static KnowledgePoint characterPoint(long id, String title, Protagonist protagonist) {
+    private static KnowledgePoint characterPoint(long id, Long bookId, String title, Protagonist protagonist) {
         String name = protagonist.getName().trim();
         String roleType = nullToEmpty(protagonist.getRoleType());
         List<String> tropes = protagonist.getTropeLabels() == null ? List.of() : protagonist.getTropeLabels();
@@ -96,6 +89,7 @@ public final class DigestKnowledgeMapper {
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("type", "character");
+        payload.put("book_id", bookId);
         payload.put("book_title", title);
         payload.put("character_name", name);
         payload.put("role_type", roleType);
@@ -109,9 +103,10 @@ public final class DigestKnowledgeMapper {
                 .build();
     }
 
-    private static KnowledgePoint plotPoint(long id, String title, String stage, String content) {
+    private static KnowledgePoint plotPoint(long id, Long bookId, String title, String stage, String content) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("type", "plot");
+        payload.put("book_id", bookId);
         payload.put("book_title", title);
         payload.put("plot_stage", stage);
         payload.put("content", content);
@@ -122,9 +117,10 @@ public final class DigestKnowledgeMapper {
                 .build();
     }
 
-    private static Map<String, Object> summaryPayload(String title, List<String> tags, String searchDigest) {
+    private static Map<String, Object> summaryPayload(Long bookId, String title, List<String> tags, String searchDigest) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("type", "book_summary");
+        payload.put("book_id", bookId);
         payload.put("book_title", title);
         payload.put("genres_and_tags", tags == null ? List.of() : tags);
         payload.put("search_digest", searchDigest);

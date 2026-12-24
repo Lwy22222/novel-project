@@ -1,18 +1,27 @@
 package com.example.novel_ai_service.Service;
 
+import java.util.List;
 import java.util.Optional;
+
+import org.springframework.web.multipart.MultipartFile;
 
 import com.example.novel_ai_service.dto.BookDigestDTO;
 
 public interface IBookDigestService {
 
     /**
-     * 读取 TXT、按章切分、逐章摘要、汇总为结构化 JSON 并落盘。
+     * 读取上传的 TXT，按章切分并逐章摘要。
      *
-     * @param fileName    源目录下的文件名；为空时取目录中第一个 txt
+     * @param file        上传的小说文本
      * @param maxChapters 仅处理前 N 章；为空则处理全书
+     * @return 按原文顺序排列的章节摘要
      */
-    BookDigestDTO generateDigest(String fileName, Integer maxChapters);
+    List<String> generateDigest(MultipartFile file, Integer maxChapters);
+
+    /**
+     * 把章节摘要交给大模型，生成全书结构化摘要。
+     */
+    BookDigestDTO buildBookDigest(List<String> chapterSummaries);
 
     Optional<BookDigestDTO> loadStoredDigest(String fileName);
 }

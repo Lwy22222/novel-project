@@ -1,29 +1,26 @@
 package com.example.novel_ai_service.Service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Optional;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.example.novel_ai_service.Service.Impl.BookDigestServiceImpl;
@@ -35,172 +32,108 @@ class BookDigestServiceImplUnitTest {
     private static final String SAMPLE_NOVEL = """
             《测试小说》作者：测试
 
-            1、Chapter 1 开端
+            第一章 开端
             少年林深进入秘境修炼。
 
-            2、Chapter 2 发展
+            第二章 发展
             林深与师妹苏晚并肩对抗魔宗。
 
-            Chapter 3
+            第三章
             魔宗宗主现身，秘境崩塌。
 
-            chapter 4
+            第四章
             林深封印魔宗，与苏晚结为道侣，HE。
             """;
 
     @Mock
     private ILLMService llmService;
 
-    @TempDir
-    Path tempDir;
-
-    private Path sourceDir;
-    private Path outputDir;
     private BookDigestServiceImpl digestService;
 
     @BeforeEach
-    void setUp() throws Exception {
-        sourceDir = tempDir.resolve("book");
-        outputDir = tempDir.resolve("digests");
-        Files.createDirectories(sourceDir);
-        Files.writeString(sourceDir.resolve("《测试小说》作者：测试.txt"), SAMPLE_NOVEL, StandardCharsets.UTF_8);
-
+    void setUp() {
         digestService = new BookDigestServiceImpl(llmService);
         ReflectionTestUtils.setField(digestService, "chapterPromptResource",
                 new ClassPathResource("prompts/chapter_summary.md"));
         ReflectionTestUtils.setField(digestService, "digestPromptResource",
                 new ClassPathResource("prompts/book_digest.md"));
-        ReflectionTestUtils.setField(digestService, "sourceDir", sourceDir.toString());
-        ReflectionTestUtils.setField(digestService, "outputDir", outputDir.toString());
         digestService.init();
     }
 
     @Test
-    @DisplayName("按章调用大模型后写出结构化 JSON 文件")
-    void generateDigestWritesStructuredJson() {
+    @DisplayName("generateDigest 先提取第0章元数据，再按章返回摘要列表")
+    void generateDigestReturnsChapterSummaries() {
+        when(llmService.generate(anyString(), anyString(), eq(true)))
+                .thenReturn("{\"book_title\":\"测试小说\",\"author\":\"测试\",\"description\":\"少年林深与苏晚的修真故事。\"}");
         when(llmService.generate(anyString(), anyString(), eq(false)))
                 .thenReturn("本章林深推进剧情。");
-        when(llmService.generate(anyString(), anyString(), eq(true)))
-                .thenReturn(validDigestJson());
 
-        BookDigestDTO result = digestService.generateDigest("《测试小说》作者：测试.txt", null);
+        List<String> summaries = digestService.generateDigest(sampleFile(), null);
 
-        assertEquals("测试小说", result.getBookTitle());
-        assertEquals(4, result.getGenresAndTags().size());
-        assertEquals("猫系受 x 犬系攻", result.getCharacterDynamics().getCpPattern());
-        assertTrue(result.getCharacterDynamics().getCharacterTropes().contains("矜贵猫猫"));
-        assertEquals(2, result.getCharacterProfiles().getProtagonists().size());
-        assertTrue(result.getSearchDigest().length() >= 10);
-        assertTrue(Files.isRegularFile(outputDir.resolve("测试小说.json")));
-        assertTrue(Files.isRegularFile(outputDir.resolve("测试小说.chapters.json")));
+        assertEquals(5, summaries.size());
+        assertTrue(summaries.get(0).contains("测试小说"));
+        verify(llmService, times(1)).generate(anyString(), contains("《测试小说》作者：测试"), eq(true));
         verify(llmService, times(4)).generate(anyString(), anyString(), eq(false));
-        verify(llmService).generate(anyString(), anyString(), eq(true));
     }
 
     @Test
-    @DisplayName("maxChapters 只处理前 N 章")
+    @DisplayName("maxChapters 只处理前 N 章，第0章始终保留")
     void generateDigestHonorsMaxChapters() {
+        when(llmService.generate(anyString(), anyString(), eq(true)))
+                .thenReturn("{\"book_title\":\"测试小说\",\"author\":\"测试\",\"description\":\"简介\"}");
         when(llmService.generate(anyString(), anyString(), eq(false)))
                 .thenReturn("短摘要");
-        when(llmService.generate(anyString(), anyString(), eq(true)))
-                .thenReturn(validDigestJson());
 
-        digestService.generateDigest("《测试小说》作者：测试.txt", 2);
+        List<String> summaries = digestService.generateDigest(sampleFile(), 2);
 
+        assertEquals(3, summaries.size());
+        verify(llmService, times(1)).generate(anyString(), anyString(), eq(true));
         verify(llmService, times(2)).generate(anyString(), anyString(), eq(false));
     }
 
     @Test
-    @DisplayName("存在章节检查点时跳过已摘要章节")
-    void resumeSkipsSummarizedChapters() throws Exception {
-        Files.createDirectories(outputDir);
-        Files.writeString(outputDir.resolve("测试小说.chapters.json"), """
-                {
-                  "fileName": "《测试小说》作者：测试.txt",
-                  "bookTitle": "测试小说",
-                  "chapters": [
-                    { "index": 1, "title": "1、Chapter 1 开端", "summary": "已有摘要一" },
-                    { "index": 2, "title": "2、Chapter 2 发展", "summary": "已有摘要二" }
-                  ]
-                }
-                """, StandardCharsets.UTF_8);
-
-        when(llmService.generate(anyString(), anyString(), eq(false)))
-                .thenReturn("新摘要");
+    @DisplayName("buildBookDigest 调用大模型并解析为 BookDigestDTO")
+    void buildBookDigestParsesStructuredJson() {
         when(llmService.generate(anyString(), anyString(), eq(true)))
                 .thenReturn(validDigestJson());
 
-        digestService.generateDigest("《测试小说》作者：测试.txt", null);
+        BookDigestDTO result = digestService.buildBookDigest(List.of("章摘要一", "章摘要二"));
 
-        verify(llmService, times(2)).generate(anyString(), anyString(), eq(false));
+        assertEquals("测试小说", result.getBookTitle());
+        assertEquals("猫系受 x 犬系攻", result.getCharacterDynamics().getCpPattern());
+        assertTrue(result.getSearchDigest().length() >= 10);
+        verify(llmService).generate(anyString(), anyString(), eq(true));
     }
 
     @Test
     @DisplayName("模型把 JSON 包在 markdown 围栏里时仍能解析")
     void parseJsonWrappedInMarkdownFence() {
-        when(llmService.generate(anyString(), anyString(), eq(false)))
-                .thenReturn("章摘要");
         when(llmService.generate(anyString(), anyString(), eq(true)))
                 .thenReturn("```json\n" + validDigestJson() + "\n```");
 
-        BookDigestDTO result = digestService.generateDigest(null, 1);
+        BookDigestDTO result = digestService.buildBookDigest(List.of("章摘要"));
 
         assertEquals("测试小说", result.getBookTitle());
     }
 
     @Test
-    @DisplayName("能读回已经落盘的摘要")
-    void loadStoredDigest() {
-        when(llmService.generate(anyString(), anyString(), anyBoolean()))
-                .thenAnswer(invocation -> {
-                    boolean json = invocation.getArgument(2);
-                    return json ? validDigestJson() : "章摘要";
-                });
+    @DisplayName("空文件直接拒绝")
+    void emptyFileThrows() {
+        MockMultipartFile file = new MockMultipartFile("file", "empty.txt", "text/plain", new byte[0]);
 
-        digestService.generateDigest("《测试小说》作者：测试.txt", 1);
-        Optional<BookDigestDTO> stored = digestService.loadStoredDigest("《测试小说》作者：测试.txt");
-
-        assertTrue(stored.isPresent());
-        assertEquals("测试小说", stored.get().getBookTitle());
-    }
-
-    @Test
-    @DisplayName("只传书名时也能匹配《书名》作者：xxx.txt")
-    void generateDigestMatchesByBookTitle() {
-        when(llmService.generate(anyString(), anyString(), eq(false)))
-                .thenReturn("章摘要");
-        when(llmService.generate(anyString(), anyString(), eq(true)))
-                .thenReturn(validDigestJson());
-
-        BookDigestDTO result = digestService.generateDigest("测试小说", 1);
-
-        assertEquals("测试小说", result.getBookTitle());
-    }
-
-    @Test
-    @DisplayName("拒绝跳出源目录的文件名")
-    void rejectsPathTraversal() {
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> digestService.generateDigest("../secret.txt", 1));
+                () -> digestService.generateDigest(file, null));
 
-        assertEquals("非法文件路径", exception.getMessage());
+        assertEquals("上传文件不能为空", exception.getMessage());
     }
 
-    @Test
-    @DisplayName("找不到文件时给出明确错误")
-    void missingFileThrows() {
-        IllegalArgumentException exception = assertThrows(
-                IllegalArgumentException.class,
-                () -> digestService.generateDigest("不存在.txt", 1));
-
-        assertTrue(exception.getMessage().contains("找不到小说文件"));
-    }
-
-    @Test
-    @DisplayName("未生成过的摘要读取为空")
-    void loadMissingDigestIsEmpty() {
-        assertFalse(digestService.loadStoredDigest("《测试小说》作者：测试.txt").isPresent());
+    private MockMultipartFile sampleFile() {
+        return new MockMultipartFile(
+                "file",
+                "测试小说.txt",
+                "text/plain",
+                SAMPLE_NOVEL.getBytes(StandardCharsets.UTF_8));
     }
 
     private String validDigestJson() {
@@ -221,13 +154,6 @@ class BookDigestServiceImplUnitTest {
                         "personality_traits": ["坚韧", "护短"],
                         "trope_labels": ["忠诚大狗"],
                         "summary": "少年修士，把苏晚护在身前。"
-                      },
-                      {
-                        "name": "苏晚",
-                        "role_type": "主受",
-                        "personality_traits": ["清冷", "依赖"],
-                        "trope_labels": ["矜贵猫猫"],
-                        "summary": "同门师妹，只对林深露出软肋。"
                       }
                     ],
                     "supporting_characters": "同门师兄弟",

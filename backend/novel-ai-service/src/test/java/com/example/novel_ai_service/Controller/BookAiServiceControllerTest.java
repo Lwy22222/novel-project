@@ -57,7 +57,7 @@ class BookAiServiceControllerTest {
                 () -> controller.autoFillBookGet("  ", "作者"));
 
         assertEquals("书名不能为空", exception.getMessage());
-        verify(bookAiService, never()).autoFillBook(any(), any());
+        verify(bookAiService, never()).autoFillBook(any(String.class), any());
     }
 
     @Test

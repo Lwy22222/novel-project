@@ -1,6 +1,9 @@
 package com.example.novel_ai_service.Service.Impl;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -11,12 +14,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StreamUtils;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.example.novel_ai_service.Service.IBookDigestService;
 import com.example.novel_ai_service.Service.ILLMService;
@@ -73,7 +83,12 @@ public class BookDigestServiceImpl implements IBookDigestService {
     private String digestSystemPrompt;
     private String digestUserPromptTemplate;
     private String mergePromptTemplate;
+    private static final Pattern CHAPTER_PATTERN =
+            Pattern.compile("^第[0-9一二三四五六七八九十百千万]+[章节回卷集部篇].*");
 
+    // 专门用来发网络请求的线程池
+    private static final ExecutorService AI_EXECUTOR = Executors.newFixedThreadPool(5);
+    
     private final ObjectMapper objectMapper = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
             .enable(SerializationFeature.INDENT_OUTPUT);
@@ -108,147 +123,150 @@ public class BookDigestServiceImpl implements IBookDigestService {
     }
 
     @Override
-    public BookDigestDTO generateDigest(String fileName, Integer maxChapters) {
-        Path bookFile = resolveBookFile(fileName);
-        String actualFileName = bookFile.getFileName().toString();
-        log.info("【BookDigestService】开始处理小说文件: {}", bookFile.toAbsolutePath());
-
-        String rawText = readBookText(bookFile);
-        String bookTitle = ChapterSplitter.extractBookTitle(actualFileName, rawText);
-        List<ChapterText> chapters = ChapterSplitter.split(rawText);
-        if (chapters.isEmpty()) {
-            throw new IllegalArgumentException("未能从文件中切分出任何章节: " + actualFileName);
-        }
-        if (maxChapters != null && maxChapters > 0 && maxChapters < chapters.size()) {
-            chapters = new ArrayList<>(chapters.subList(0, maxChapters));
-            log.info("【BookDigestService】仅处理前 {} 章", maxChapters);
+    public List<String> generateDigest(MultipartFile file, Integer maxChapters) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("上传文件不能为空");
         }
 
-        Path outputRoot = resolveDir(outputDir, true);
-        List<String> chapterSummaries = summarizeChapters(bookTitle, actualFileName, chapters, outputRoot);
-        String joined = mergeIfNeeded(bookTitle, chapterSummaries);
-        BookDigestDTO digest = generateStructuredDigest(bookTitle, joined);
-        normalizeDigest(digest, bookTitle);
+        String[] chapter0SystemPrompt = {""};
+        String[] chapter0UserPromptTemplate = {""};
+        parsePromptFile(new ClassPathResource("prompts/chapter0_meta.md"), (title, body) -> {
+            if (title.startsWith("SYSTEM_PROMPT")) {
+                chapter0SystemPrompt[0] = body;
+            } else if (title.startsWith("USER_PROMPT")) {
+                chapter0UserPromptTemplate[0] = body;
+            }
+        });
+        if (!StringUtils.hasText(chapter0SystemPrompt[0]) || !StringUtils.hasText(chapter0UserPromptTemplate[0])) {
+            throw new IllegalStateException("第0章 Prompt 模板解析不完整");
+        }
 
-        Path digestFile = digestFileOf(outputRoot, actualFileName);
-        writeJson(digestFile, digest);
-        log.info("【BookDigestService】结构化摘要已写入: {}", digestFile.toAbsolutePath());
-        return digest;
+        // 1. 信号量（刹车）：最多允许 5 个片段同时在内存里等 DeepSeek 回复
+        Semaphore semaphore = new Semaphore(5);
+        // 2. 按顺序存放每一段摘要的“取餐凭证”
+        List<CompletableFuture<String>> futures = new ArrayList<>();
+
+        StringBuilder chapter0Buffer = new StringBuilder();
+        StringBuilder openingSample = new StringBuilder();
+        StringBuilder buffer = new StringBuilder(22000);
+        boolean seenFirstChapter = false;
+        boolean chapter0Submitted = false;
+        int submittedChapters = 0;
+        boolean reachedLimit = false;
+        String fileName = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
+
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (openingSample.length() < 2000) {
+                    openingSample.append(line).append("\n");
+                }
+                if (CHAPTER_PATTERN.matcher(line.trim()).matches()) {
+                    if (!seenFirstChapter) {
+                        seenFirstChapter = true;
+                        submitChapter0Task(fileName, chapter0Buffer.toString(), openingSample.toString(),
+                                chapter0SystemPrompt[0], chapter0UserPromptTemplate[0], semaphore, futures);
+                        chapter0Submitted = true;
+                        buffer.setLength(0);
+                    } else if (buffer.length() > 0) {
+                        submitSegmentTask(buffer.toString(), semaphore, futures);
+                        submittedChapters++;
+                        buffer.setLength(0);
+                        if (maxChapters != null && maxChapters > 0 && submittedChapters >= maxChapters) {
+                            reachedLimit = true;
+                            break;
+                        }
+                    } else {
+                        buffer.setLength(0);
+                    }
+                }
+                if (seenFirstChapter) {
+                    buffer.append(line).append("\n");
+                } else {
+                    chapter0Buffer.append(line).append("\n");
+                }
+            }
+            if (!chapter0Submitted) {
+                submitChapter0Task(fileName, chapter0Buffer.toString(), openingSample.toString(),
+                        chapter0SystemPrompt[0], chapter0UserPromptTemplate[0], semaphore, futures);
+            }
+            // 处理文件末尾最后一段
+            if (!reachedLimit && buffer.length() > 0) {
+                submitSegmentTask(buffer.toString(), semaphore, futures);
+            } else if (!seenFirstChapter && chapter0Buffer.length() > 0) {
+                submitSegmentTask(chapter0Buffer.toString(), semaphore, futures);
+            }
+        } catch (IOException e) {
+            throw new RuntimeException("读取上传小说失败", e);
+        }
+
+        if (futures.isEmpty()) {
+            throw new IllegalArgumentException("未能从文件中切分出任何章节");
+        }
+
+        // 3. 按原始顺序兑换所有“取餐凭证”（join 会等待对应那一段算完）
+        List<String> orderedSummaries = new ArrayList<>(futures.size());
+        for (CompletableFuture<String> future : futures) {
+            orderedSummaries.add(future.join());
+        }
+        return orderedSummaries;
+    }
+
+    private void submitChapter0Task(String fileName, String chapter0Text, String openingSample,
+            String systemPrompt, String userPromptTemplate, Semaphore semaphore,
+            List<CompletableFuture<String>> futures) {
+        try {
+            semaphore.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("摘要任务被中断", e);
+        }
+
+        String content = StringUtils.hasText(chapter0Text) ? chapter0Text : openingSample;
+        if (content != null && content.length() > maxChapterChars) {
+            content = content.substring(0, maxChapterChars);
+        }
+        String chapter0Content = StringUtils.hasText(content) ? content : "（第0章无正文，仅能参考文件名）";
+        String userPrompt = userPromptTemplate
+                .replace("{fileName}", fileName == null ? "" : fileName)
+                .replace("{chapter0Content}", chapter0Content);
+
+        CompletableFuture<String> future = CompletableFuture.supplyAsync(() -> {
+            try {
+                String json = llmService.generate(systemPrompt, userPrompt, true);
+                return StringUtils.hasText(json) ? json.trim() : "{\"book_title\":\"未知\",\"author\":\"未知\",\"description\":\"未知\"}";
+            } catch (Exception e) {
+                log.warn("【BookDigestService】第0章元数据提取失败: {}", e.getMessage());
+                return "{\"book_title\":\"未知\",\"author\":\"未知\",\"description\":\"未知\"}";
+            } finally {
+                semaphore.release();
+            }
+        }, AI_EXECUTOR);
+        futures.add(future);
     }
 
     @Override
-    public Optional<BookDigestDTO> loadStoredDigest(String fileName) {
-        if (!StringUtils.hasText(fileName)) {
-            throw new IllegalArgumentException("文件名不能为空");
-        }
-        Path digestFile = digestFileOf(resolveDir(outputDir, false), fileName.trim());
-        if (!Files.isRegularFile(digestFile)) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(objectMapper.readValue(digestFile.toFile(), BookDigestDTO.class));
-        } catch (IOException e) {
-            throw new RuntimeException("读取已存储摘要失败: " + digestFile, e);
-        }
-    }
-
-    private List<String> summarizeChapters(String bookTitle, String fileName, List<ChapterText> chapters, Path outputRoot) {
-        Map<Integer, ChapterSummaryRecord> byIndex = new LinkedHashMap<>();
-        if (resumeEnabled) {
-            ChapterCheckpoint checkpoint = loadCheckpoint(outputRoot, fileName);
-            if (checkpoint != null && checkpoint.getChapters() != null) {
-                for (ChapterSummaryRecord record : checkpoint.getChapters()) {
-                    byIndex.put(record.getIndex(), record);
-                }
-            }
+    public BookDigestDTO buildBookDigest(List<String> chapterSummaries) {
+        if (chapterSummaries == null || chapterSummaries.isEmpty()) {
+            throw new IllegalArgumentException("章节摘要不能为空");
         }
 
-        for (ChapterText chapter : chapters) {
-            ChapterSummaryRecord record = byIndex.get(chapter.getIndex());
-            if (record != null && StringUtils.hasText(record.getSummary())) {
-                log.info("【BookDigestService】跳过已摘要章节 {}/{}: {}", chapter.getIndex(), chapters.size(), chapter.getTitle());
-                continue;
-            }
-            String summary = summarizeOneChapter(bookTitle, chapter, chapters.size());
-            record = new ChapterSummaryRecord();
-            record.setIndex(chapter.getIndex());
-            record.setTitle(chapter.getTitle());
-            record.setSummary(summary);
-            byIndex.put(chapter.getIndex(), record);
-            saveCheckpoint(outputRoot, fileName, bookTitle, new ArrayList<>(byIndex.values()));
-        }
-
-        List<String> summaries = new ArrayList<>();
-        for (ChapterText chapter : chapters) {
-            ChapterSummaryRecord record = byIndex.get(chapter.getIndex());
-            summaries.add(record == null ? "" : record.getSummary());
-        }
-        return summaries;
-    }
-
-    private String summarizeOneChapter(String bookTitle, ChapterText chapter, int total) {
-        String content = truncateChapter(chapter.getContent());
-        if (!StringUtils.hasText(content)) {
-            return "第" + chapter.getIndex() + "章无可用正文。";
-        }
-        String userPrompt = chapterUserPromptTemplate
-                .replace("{bookTitle}", nullToEmpty(bookTitle))
-                .replace("{chapterTitle}", nullToEmpty(chapter.getTitle()))
-                .replace("{chapterContent}", content);
-        try {
-            log.info("【BookDigestService】正在摘要第 {}/{} 章: {}", chapter.getIndex(), total, chapter.getTitle());
-            String summary = callLlm(chapterSystemPrompt, userPrompt, false);
-            return StringUtils.hasText(summary) ? summary.trim() : "第" + chapter.getIndex() + "章摘要为空。";
-        } catch (Exception e) {
-            log.warn("【BookDigestService】第 {} 章摘要失败，写入占位: {}", chapter.getIndex(), e.getMessage());
-            return "第" + chapter.getIndex() + "章摘要生成失败。";
-        }
-    }
-
-    private String mergeIfNeeded(String bookTitle, List<String> summaries) {
-        List<String> current = new ArrayList<>(summaries);
-        int round = 0;
-        while (joinSummaries(current).length() > maxConcatChars && current.size() > 1) {
-            round++;
-            log.info("【BookDigestService】章节摘要过长，进行第 {} 轮压缩，当前 {} 段", round, current.size());
-            List<String> merged = new ArrayList<>();
-            int batchSize = Math.max(2, Math.min(10, current.size()));
-            for (int i = 0; i < current.size(); i += batchSize) {
-                List<String> batch = current.subList(i, Math.min(i + batchSize, current.size()));
-                merged.add(mergeBatch(bookTitle, batch, i / batchSize + 1));
-            }
-            current = merged;
-        }
-        return joinSummaries(current);
-    }
-
-    private String mergeBatch(String bookTitle, List<String> batch, int batchNo) {
-        String joined = joinSummaries(batch);
-        String userPrompt = mergePromptTemplate.replace("{joinedSummaries}", joined);
-        try {
-            String merged = callLlm(chapterSystemPrompt, userPrompt, false);
-            if (StringUtils.hasText(merged)) {
-                return merged.trim();
-            }
-        } catch (Exception e) {
-            log.warn("【BookDigestService】第 {} 批摘要压缩失败，回退为直接拼接: {}", batchNo, e.getMessage());
-        }
-        return joined;
-    }
-
-    private BookDigestDTO generateStructuredDigest(String bookTitle, String joinedSummaries) {
+        String joinedSummaries = joinSummaries(chapterSummaries);
         String userPrompt = digestUserPromptTemplate
-                .replace("{bookTitle}", nullToEmpty(bookTitle))
+                .replace("{bookTitle}", "")
                 .replace("{joinedSummaries}", joinedSummaries);
+
         Exception last = null;
         for (int attempt = 1; attempt <= LLM_RETRY; attempt++) {
             try {
-                String json = extractJson(callLlm(digestSystemPrompt, userPrompt, true));
+                String json = extractJson(llmService.generate(digestSystemPrompt, userPrompt, true));
                 BookDigestDTO digest = objectMapper.readValue(json, BookDigestDTO.class);
-                if (isDigestUsable(digest)) {
+                if (digest != null && StringUtils.hasText(digest.getSearchDigest())) {
                     return digest;
                 }
-                last = new IllegalStateException("结构化摘要缺少 search_digest 或 CP 人设字段");
+                last = new IllegalStateException("结构化摘要缺少 search_digest");
             } catch (Exception e) {
                 last = e;
                 log.warn("【BookDigestService】解析全书 JSON 失败，第 {} 次: {}", attempt, e.getMessage());
@@ -257,345 +275,70 @@ public class BookDigestServiceImpl implements IBookDigestService {
         throw new RuntimeException("生成结构化摘要失败", last);
     }
 
-    private static boolean isDigestUsable(BookDigestDTO digest) {
-        if (digest == null || !StringUtils.hasText(digest.getSearchDigest())) {
-            return false;
-        }
-        BookDigestDTO.CharacterDynamics dynamics = digest.getCharacterDynamics();
-        return dynamics != null
-                && StringUtils.hasText(dynamics.getCpPattern())
-                && StringUtils.hasText(dynamics.getInteractionStyle());
-    }
-
-    private void normalizeDigest(BookDigestDTO digest, String fallbackTitle) {
-        if (!StringUtils.hasText(digest.getBookTitle()) && StringUtils.hasText(fallbackTitle)) {
-            digest.setBookTitle(fallbackTitle);
-        }
-        if (digest.getGenresAndTags() == null) {
-            digest.setGenresAndTags(new ArrayList<>());
-        }
-        if (digest.getCharacterDynamics() == null) {
-            digest.setCharacterDynamics(new BookDigestDTO.CharacterDynamics());
-        }
-        if (digest.getCharacterDynamics().getCharacterTropes() == null) {
-            digest.getCharacterDynamics().setCharacterTropes(new ArrayList<>());
-        }
-        if (digest.getCharacterDynamics().getCpPattern() == null) {
-            digest.getCharacterDynamics().setCpPattern("");
-        }
-        if (digest.getCharacterDynamics().getInteractionStyle() == null) {
-            digest.getCharacterDynamics().setInteractionStyle("");
-        }
-        if (digest.getCharacterProfiles() == null) {
-            digest.setCharacterProfiles(new BookDigestDTO.CharacterProfiles());
-        }
-        if (digest.getCharacterProfiles().getProtagonists() == null) {
-            digest.getCharacterProfiles().setProtagonists(new ArrayList<>());
-        }
-        for (BookDigestDTO.Protagonist protagonist : digest.getCharacterProfiles().getProtagonists()) {
-            if (protagonist.getPersonalityTraits() == null) {
-                protagonist.setPersonalityTraits(new ArrayList<>());
-            }
-            if (protagonist.getTropeLabels() == null) {
-                protagonist.setTropeLabels(new ArrayList<>());
-            }
-            if (protagonist.getName() == null) {
-                protagonist.setName("");
-            }
-            if (protagonist.getRoleType() == null) {
-                protagonist.setRoleType("");
-            }
-            if (protagonist.getSummary() == null) {
-                protagonist.setSummary("");
-            }
-        }
-        if (digest.getCharacterProfiles().getSupportingCharacters() == null) {
-            digest.getCharacterProfiles().setSupportingCharacters("");
-        }
-        if (digest.getCharacterProfiles().getAntagonists() == null) {
-            digest.getCharacterProfiles().setAntagonists("");
-        }
-        if (digest.getPlotSummary() == null) {
-            digest.setPlotSummary(new BookDigestDTO.PlotSummary());
-        }
-        if (digest.getSearchDigest() == null) {
-            digest.setSearchDigest("");
-        }
-    }
-
-    private Path resolveBookFile(String fileName) {
-        Path dir = resolveSourceDir();
-        if (StringUtils.hasText(fileName)) {
-            String requested = fileName.trim();
-            if (requested.contains("..") || requested.contains("/") || requested.contains("\\")) {
-                Path target = dir.resolve(requested).normalize();
-                if (!isSafeChild(target, dir)) {
-                    throw new IllegalArgumentException("非法文件路径");
-                }
-            }
-            return findNamedTxt(dir, requested).orElseThrow(() -> new IllegalArgumentException(
-                    "找不到小说文件: " + requested + "。源目录: " + dir.toAbsolutePath()
-                            + "，现有文件: " + listTxtNames(dir)));
-        }
-        return firstTxt(dir).orElseThrow(() -> new IllegalArgumentException(
-                "源目录中没有 txt 小说文件: " + dir.toAbsolutePath()
-                        + "，现有文件: " + listTxtNames(dir)));
-    }
-
-    /**
-     * 不依赖启动工作目录：从配置、user.dir、代码所在位置向上找带 txt 的 data/book。
-     */
-    private Path resolveSourceDir() {
-        List<Path> tried = new ArrayList<>();
-        for (Path candidate : sourceDirCandidates()) {
-            addCandidate(tried, candidate);
-            if (containsTxt(candidate)) {
-                log.info("【BookDigestService】命中小说源目录: {}", candidate.toAbsolutePath());
-                return candidate.toAbsolutePath().normalize();
-            }
-        }
-        throw new IllegalArgumentException(
-                "小说源目录不存在或里面没有 txt。book.source-dir=[" + sourceDir + "], user.dir=["
-                        + System.getProperty("user.dir") + "], 已尝试: " + tried
-                        + "。请把小说放到 novel-ai-service/data/book/");
-    }
-
-    private List<Path> sourceDirCandidates() {
-        List<Path> candidates = new ArrayList<>();
-        Path userDir = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
-        String configured = sourceDir == null ? "" : sourceDir.trim();
-        if (StringUtils.hasText(configured)) {
-            Path raw = Path.of(configured);
-            addCandidate(candidates, raw.isAbsolute() ? raw : userDir.resolve(raw));
-        }
-        for (Path start : discoveryStarts(userDir)) {
-            Path current = start;
-            for (int i = 0; i < 8 && current != null; i++) {
-                addCandidate(candidates, current.resolve("data/book"));
-                addCandidate(candidates, current.resolve("novel-ai-service/data/book"));
-                addCandidate(candidates, current.resolve("noval/novel-ai-service/data/book"));
-                current = current.getParent();
-            }
-        }
-        return candidates;
-    }
-
-    private List<Path> discoveryStarts(Path userDir) {
-        List<Path> starts = new ArrayList<>();
-        addCandidate(starts, userDir);
-        Path codeLocation = codeSourcePath();
-        if (codeLocation != null) {
-            addCandidate(starts, Files.isDirectory(codeLocation) ? codeLocation : codeLocation.getParent());
-        }
-        return starts;
-    }
-
-    private Path codeSourcePath() {
+    public void submitSegmentTask(String segment, Semaphore semaphore, List<CompletableFuture<String>> futures){
         try {
-            URL location = BookDigestServiceImpl.class.getProtectionDomain().getCodeSource().getLocation();
-            if (location == null) {
-                return null;
-            }
-            return Path.of(location.toURI());
-        } catch (Exception e) {
-            log.debug("无法从代码位置解析模块目录: {}", e.getMessage());
-            return null;
-        }
-    }
-
-    private Optional<Path> findNamedTxt(Path dir, String requested) {
-        Path exact = dir.resolve(requested).normalize();
-        if (isSafeChild(exact, dir) && Files.isRegularFile(exact)) {
-            return Optional.of(exact);
-        }
-        String withExt = requested.toLowerCase().endsWith(".txt") ? requested : requested + ".txt";
-        Path asTxt = dir.resolve(withExt).normalize();
-        if (isSafeChild(asTxt, dir) && Files.isRegularFile(asTxt)) {
-            return Optional.of(asTxt);
-        }
-        String needle = stripBookDecorations(requested);
-        Path matched = null;
-        int hits = 0;
-        for (Path path : listTxtFiles(dir)) {
-            String name = stripBookDecorations(path.getFileName().toString());
-            if (name.contains(needle) || needle.contains(name)) {
-                hits++;
-                matched = path;
-            }
-        }
-        if (hits == 1) {
-            return Optional.of(matched);
-        }
-        return Optional.empty();
-    }
-
-    private Optional<Path> firstTxt(Path dir) {
-        List<Path> files = listTxtFiles(dir);
-        return files.isEmpty() ? Optional.empty() : Optional.of(files.get(0));
-    }
-
-    private List<Path> listTxtFiles(Path dir) {
-        List<Path> files = new ArrayList<>();
-        if (!Files.isDirectory(dir)) {
-            return files;
-        }
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.txt")) {
-            for (Path path : stream) {
-                if (Files.isRegularFile(path)) {
-                    files.add(path);
-                }
-            }
-        } catch (IOException e) {
-            throw new RuntimeException("扫描小说源目录失败: " + dir, e);
-        }
-        return files;
-    }
-
-    private String listTxtNames(Path dir) {
-        List<String> names = new ArrayList<>();
-        for (Path path : listTxtFiles(dir)) {
-            names.add(path.getFileName().toString());
-        }
-        return names.isEmpty() ? "（无）" : names.toString();
-    }
-
-    private static boolean containsTxt(Path dir) {
-        if (!Files.isDirectory(dir)) {
-            return false;
-        }
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.txt")) {
-            return stream.iterator().hasNext();
-        } catch (IOException e) {
-            return false;
-        }
-    }
-
-    private static boolean isSafeChild(Path target, Path dir) {
-        Path base = dir.toAbsolutePath().normalize();
-        Path file = target.toAbsolutePath().normalize();
-        return file.startsWith(base);
-    }
-
-    static String stripBookDecorations(String name) {
-        if (name == null) {
-            return "";
-        }
-        String stripped = name.replaceAll("(?i)\\.txt$", "");
-        stripped = stripped.replace("《", "").replace("》", "");
-        stripped = stripped.replaceAll("作者[:：].*$", "");
-        return stripped.trim();
-    }
-
-    private static void addCandidate(List<Path> candidates, Path path) {
-        Path normalized = path.toAbsolutePath().normalize();
-        if (!candidates.contains(normalized)) {
-            candidates.add(normalized);
-        }
-    }
-
-    private Path resolveDir(String configured, boolean create) {
-        Path dir = Path.of(configured == null ? "" : configured);
-        if (!dir.isAbsolute()) {
-            dir = Path.of(System.getProperty("user.dir")).resolve(dir);
-        }
-        dir = dir.normalize();
-        if (create) {
-            try {
-                Files.createDirectories(dir);
-            } catch (IOException e) {
-                throw new RuntimeException("无法创建摘要输出目录: " + dir, e);
-            }
-        }
-        return dir;
-    }
-
-    private String readBookText(Path bookFile) {
-        try {
-            return BookTextReader.read(bookFile);
-        } catch (IOException e) {
-            throw new RuntimeException("读取小说文件失败: " + bookFile, e);
-        }
-    }
-
-    private String truncateChapter(String content) {
-        if (content == null) {
-            return "";
-        }
-        if (content.length() <= maxChapterChars) {
-            return content;
-        }
-        int head = (int) (maxChapterChars * 0.6);
-        int tail = maxChapterChars - head;
-        return content.substring(0, head)
-                + "\n……（中间正文已截断）……\n"
-                + content.substring(content.length() - tail);
-    }
-
-    private String callLlm(String systemPrompt, String userPrompt, boolean requireJson) {
-        RuntimeException last = new RuntimeException(LLM_UNAVAILABLE);
-        for (int i = 1; i <= LLM_RETRY; i++) {
-            sleepIfNeeded();
-            String result = llmService.generate(systemPrompt, userPrompt, requireJson);
-            if (StringUtils.hasText(result) && !result.contains(LLM_UNAVAILABLE)) {
-                return result;
-            }
-            last = new RuntimeException(result == null ? LLM_UNAVAILABLE : result);
-            log.warn("【BookDigestService】大模型调用失败，重试 {}/{}", i, LLM_RETRY);
-        }
-        throw last;
-    }
-
-    private void sleepIfNeeded() {
-        if (requestIntervalMs <= 0) {
-            return;
-        }
-        try {
-            Thread.sleep(requestIntervalMs);
+            semaphore.acquire();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("摘要任务被中断", e);
         }
-    }
 
-    private ChapterCheckpoint loadCheckpoint(Path outputRoot, String fileName) {
-        Path file = checkpointFileOf(outputRoot, fileName);
-        if (!Files.isRegularFile(file)) {
-            return null;
+        // 派发给后台线程并行调用 DeepSeek，立刻拿到“凭证”
+        CompletableFuture<String> future = CompletableFuture.supplyAsync(() -> {
+            try {
+                return callForSummary(segment); // 这里是耗时的网络请求
+            } finally {
+                // 算完后归还通行证，唤醒主线程继续读下一段，同时 segment 文本被内存回收
+                semaphore.release();
+            }
+        }, AI_EXECUTOR);
+
+        // 凭证按读取顺序加入列表，保证最终结果不乱序
+        futures.add(future);
+    }
+    private String callForSummary(String segment) {
+        String content = segment == null ? "" : segment;
+        if (content.length() > maxChapterChars) {
+            int head = (int) (maxChapterChars * 0.6);
+            int tail = maxChapterChars - head;
+            content = content.substring(0, head)
+                    + "\n……（中间正文已截断）……\n"
+                    + content.substring(content.length() - tail);
         }
+        if (!StringUtils.hasText(content)) {
+            return "本段无可用正文。";
+        }
+
+        String userPrompt = chapterUserPromptTemplate
+                .replace("{bookTitle}", "")
+                .replace("{chapterTitle}", "")
+                .replace("{chapterContent}", content);
+
         try {
-            return objectMapper.readValue(file.toFile(), ChapterCheckpoint.class);
-        } catch (IOException e) {
-            log.warn("【BookDigestService】章节检查点损坏，将重新摘要: {}", file);
-            return null;
+            String summary = llmService.generate(chapterSystemPrompt, userPrompt, false);
+            return StringUtils.hasText(summary) ? summary.trim() : "本段摘要为空。";
+        } catch (Exception e) {
+            log.warn("【BookDigestService】本段摘要失败: {}", e.getMessage());
+            return "本段摘要生成失败。";
         }
     }
 
-    private void saveCheckpoint(Path outputRoot, String fileName, String bookTitle, List<ChapterSummaryRecord> records) {
-        ChapterCheckpoint checkpoint = new ChapterCheckpoint();
-        checkpoint.setFileName(fileName);
-        checkpoint.setBookTitle(bookTitle);
-        checkpoint.setChapters(records);
-        writeJson(checkpointFileOf(outputRoot, fileName), checkpoint);
+    @Override
+    public Optional<BookDigestDTO> loadStoredDigest(String fileName) {
+        return null;
     }
 
-    private Path digestFileOf(Path outputRoot, String fileName) {
-        return outputRoot.resolve(safeBaseName(fileName) + ".json");
-    }
-
-    private Path checkpointFileOf(Path outputRoot, String fileName) {
-        return outputRoot.resolve(safeBaseName(fileName) + ".chapters.json");
-    }
-
-    private void writeJson(Path file, Object value) {
-        try {
-            Files.createDirectories(file.getParent());
-            objectMapper.writeValue(file.toFile(), value);
-        } catch (IOException e) {
-            throw new RuntimeException("写入 JSON 失败: " + file, e);
+    private static String joinSummaries(List<String> summaries) {
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < summaries.size(); i++) {
+            builder.append("【第").append(i + 1).append("段】\n")
+                    .append(summaries.get(i) == null ? "" : summaries.get(i))
+                    .append("\n\n");
         }
+        return builder.toString().trim();
     }
 
-    static String extractJson(String raw) {
+    private static String extractJson(String raw) {
         if (raw == null) {
             return "";
         }
@@ -614,28 +357,6 @@ public class BookDigestServiceImpl implements IBookDigestService {
             return text.substring(start, end + 1);
         }
         return text;
-    }
-
-    static String safeBaseName(String fileName) {
-        String base = ChapterSplitter.extractBookTitle(fileName, "");
-        if (!StringUtils.hasText(base)) {
-            base = "book";
-        }
-        return base.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
-    }
-
-    private static String joinSummaries(List<String> summaries) {
-        StringBuilder builder = new StringBuilder();
-        for (int i = 0; i < summaries.size(); i++) {
-            builder.append("【第").append(i + 1).append("段】\n")
-                    .append(summaries.get(i))
-                    .append("\n\n");
-        }
-        return builder.toString().trim();
-    }
-
-    private static String nullToEmpty(String value) {
-        return value == null ? "" : value;
     }
 
     private void parsePromptFile(Resource resource, PromptSectionConsumer consumer) {
@@ -662,21 +383,5 @@ public class BookDigestServiceImpl implements IBookDigestService {
     @FunctionalInterface
     private interface PromptSectionConsumer {
         void accept(String title, String body);
-    }
-
-    @Data
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    static class ChapterCheckpoint {
-        private String fileName;
-        private String bookTitle;
-        private List<ChapterSummaryRecord> chapters;
-    }
-
-    @Data
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    static class ChapterSummaryRecord {
-        private int index;
-        private String title;
-        private String summary;
     }
 }

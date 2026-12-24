@@ -46,6 +46,9 @@ public class KnowledgeIndexServiceImpl implements IKnowledgeIndexService, Applic
     @Value("${embedding.index-on-startup-file:破云}")
     private String indexOnStartupFile;
 
+    @Value("${embedding.index-on-startup-book-id:6}")
+    private Long indexOnStartupBookId;
+
     private final ObjectMapper objectMapper = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
@@ -59,8 +62,10 @@ public class KnowledgeIndexServiceImpl implements IKnowledgeIndexService, Applic
             return;
         }
         try {
-            KnowledgeIndexResult result = indexDigest(indexOnStartupFile);
-            log.info("【KnowledgeIndex】启动入库完成: 《{}》 {} 条", result.getBookTitle(), result.getPointCount());
+            BookDigestDTO digest = readDigest(findDigestFile(indexOnStartupFile));
+            KnowledgeIndexResult result = indexDigest(indexOnStartupBookId, digest);
+            log.info("【KnowledgeIndex】启动入库完成: bookId={} 《{}》 {} 条",
+                    result.getBookId(), result.getBookTitle(), result.getPointCount());
         } catch (Exception e) {
             log.error("【KnowledgeIndex】启动入库失败: {}", e.getMessage(), e);
         }
@@ -68,13 +73,27 @@ public class KnowledgeIndexServiceImpl implements IKnowledgeIndexService, Applic
 
     @Override
     public KnowledgeIndexResult indexDigest(String fileName) {
-        Path digestFile = findDigestFile(fileName);
-        BookDigestDTO digest = readDigest(digestFile);
-        List<KnowledgePoint> points = DigestKnowledgeMapper.fromDigest(digest);
-        if (points.isEmpty()) {
-            throw new IllegalArgumentException("摘要没有可入库的内容: " + digestFile.getFileName());
-        }
+        throw new IllegalArgumentException("按文件名入库缺少 bookId，请调用 indexDigest(bookId, digest)");
+    }
 
+    @Override
+    public KnowledgeIndexResult indexDigest(Long bookId, BookDigestDTO digest) {
+        if (bookId == null || bookId <= 0) {
+            throw new IllegalArgumentException("bookId 不能为空");
+        }
+        if (digest == null) {
+            throw new IllegalArgumentException("摘要不能为空");
+        }
+        List<KnowledgePoint> points = DigestKnowledgeMapper.fromDigest(bookId, digest);
+        if (points.isEmpty()) {
+            throw new IllegalArgumentException("摘要没有可入库的内容: bookId=" + bookId);
+        }
+        log.info("【KnowledgeIndex】按 bookId={} 入库《{}》，共 {} 条",
+                bookId, digest.getBookTitle(), points.size());
+        return upsertPoints(bookId, digest, points);
+    }
+
+    private KnowledgeIndexResult upsertPoints(Long bookId, BookDigestDTO digest, List<KnowledgePoint> points) {
         List<String> texts = new ArrayList<>(points.size());
         for (KnowledgePoint point : points) {
             texts.add(point.getEmbedText() == null ? "" : point.getEmbedText());
@@ -101,6 +120,7 @@ public class KnowledgeIndexServiceImpl implements IKnowledgeIndexService, Applic
                 qdrantVectorStore.collectionName(), points.size());
         return KnowledgeIndexResult.builder()
                 .collection(qdrantVectorStore.collectionName())
+                .bookId(bookId)
                 .bookTitle(digest.getBookTitle())
                 .pointCount(points.size())
                 .ids(ids)

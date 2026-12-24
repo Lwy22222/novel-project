@@ -28,6 +28,7 @@ public class QdrantVectorStore {
     private static final String[] PAYLOAD_INDEXES = {
             "type", "book_title", "character_name", "plot_stage"
     };
+    private static final String BOOK_ID_INDEX = "book_id";
 
     private final RestTemplate restTemplate = new RestTemplate();
 
@@ -132,12 +133,17 @@ public class QdrantVectorStore {
 
     private void ensurePayloadIndexes() {
         for (String field : PAYLOAD_INDEXES) {
-            try {
-                exchange(HttpMethod.PUT, collectionUrl("/index"),
-                        Map.of("field_name", field, "field_schema", "keyword"), Map.class);
-            } catch (RuntimeException e) {
-                log.debug("【Qdrant】payload 索引 {} 可能已存在: {}", field, e.getMessage());
-            }
+            createPayloadIndex(field, "keyword");
+        }
+        createPayloadIndex(BOOK_ID_INDEX, "integer");
+    }
+
+    private void createPayloadIndex(String field, String schema) {
+        try {
+            exchange(HttpMethod.PUT, collectionUrl("/index"),
+                    Map.of("field_name", field, "field_schema", schema), Map.class);
+        } catch (RuntimeException e) {
+            log.debug("【Qdrant】payload 索引 {} 可能已存在: {}", field, e.getMessage());
         }
     }
 

@@ -10,6 +10,7 @@ import lombok.Data;
 public class KnowledgeIndexResult {
 
     private String collection;
+    private Long bookId;
     private String bookTitle;
     private int pointCount;
     private List<Long> ids;
