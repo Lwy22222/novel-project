@@ -23,6 +23,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import com.booklist.common.dto.BookMetaDTO;
 import com.example.novel_ai_service.Service.Impl.BookDigestServiceImpl;
 import com.example.novel_ai_service.dto.BookDigestDTO;
 
@@ -169,5 +170,24 @@ class BookDigestServiceImplUnitTest {
                   "search_digest": "猫系受苏晚 x 犬系攻林深，秘境里把软肋交给对方，最终 HE。这段检索摘要用于验证字段存在。"
                 }
                 """;
+    }
+
+    @Test
+    @DisplayName("toBookMeta 用第0章作者简介和全书标签组装 BookMetaDTO")
+    void toBookMetaUsesChapter0AndDigest() {
+        BookDigestDTO digest = new BookDigestDTO();
+        digest.setBookTitle("测试小说");
+        digest.setGenresAndTags(List.of("修真", "救赎"));
+        digest.setSearchDigest("全书检索摘要");
+
+        BookMetaDTO meta = digestService.toBookMeta(
+                List.of("{\"book_title\":\"测试小说\",\"author\":\"测试\",\"description\":\"少年林深与苏晚的修真故事。\"}"),
+                digest);
+
+        assertEquals("测试小说", meta.getTitle());
+        assertEquals("测试", meta.getAuthor());
+        assertEquals("少年林深与苏晚的修真故事。", meta.getDescription());
+        assertEquals(List.of("修真", "救赎"), meta.getTags());
+        assertEquals(false, meta.getNotFound());
     }
 }

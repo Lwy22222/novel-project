@@ -1,5 +1,7 @@
 package com.booklist.novel.service;
 
+import org.springframework.web.multipart.MultipartFile;
+
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.booklist.novel.entity.BookInfo;
@@ -25,6 +27,9 @@ public interface IBookService extends IService<BookInfo>{
 
     //书籍详情
     public BookVO getBookDetail(Long id);
+
+    //书籍上传
+    public BookVO uploadBook(MultipartFile file);
 
 
     

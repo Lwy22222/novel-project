@@ -5,6 +5,7 @@ import java.util.Optional;
 
 import org.springframework.web.multipart.MultipartFile;
 
+import com.booklist.common.dto.BookMetaDTO;
 import com.example.novel_ai_service.dto.BookDigestDTO;
 
 public interface IBookDigestService {
@@ -22,6 +23,11 @@ public interface IBookDigestService {
      * 把章节摘要交给大模型，生成全书结构化摘要。
      */
     BookDigestDTO buildBookDigest(List<String> chapterSummaries);
+
+    /**
+     * 把第0章元数据和全书摘要转成主服务需要的 BookMetaDTO。
+     */
+    BookMetaDTO toBookMeta(List<String> chapterSummaries, BookDigestDTO digest);
 
     Optional<BookDigestDTO> loadStoredDigest(String fileName);
 }

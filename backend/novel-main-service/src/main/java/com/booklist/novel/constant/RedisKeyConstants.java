@@ -28,6 +28,8 @@ public class RedisKeyConstants {
     /** 安全防御：JWT Token 封杀黑名单前缀 */
     public static final String AUTH_BLACKLIST_PREFIX = "auth:blacklist:";
 
+    /** 文件hash的前缀 */
+    private static final String HASH_KEY_PREFIX = "book:upload:hash:";
 
     // =========================================================================
     // 2. 动态占位符模板：内部私有，拒绝外部手写 %d 或 %s 拼错
@@ -40,6 +42,7 @@ public class RedisKeyConstants {
     private static final String ONE_BOOK_TAG_TEMPLATE = "book:tags:%d";
     private static final String AUTH_ACTIVE_USER_TEMPLATE = "auth:active:user:%d";
     private static final String AUTH_BLACKLIST_TEMPLATE = "auth:blacklist:%s";
+    private static final String HASH_KEY_TEMPLATE = "book:upload:hash:%s";
 
 
     // =========================================================================
@@ -109,6 +112,18 @@ public class RedisKeyConstants {
     public static String buildAuthBlacklistKey(String token) {
         return String.format(AUTH_BLACKLIST_TEMPLATE, token);
     }
+
+
+    /**
+     * 构建 hashcode 文件的 Key 
+     * @param hashcode 文件对应的hash码
+     * @return book:upload:hash:eyJhbGciOiJI...
+     */
+    public static String buildHashKeyFile(String hashcode) {
+        return String.format(HASH_KEY_TEMPLATE, hashcode);
+    }
+
+    
 
 
 }

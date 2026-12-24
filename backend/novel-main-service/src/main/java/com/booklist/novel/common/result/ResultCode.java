@@ -29,7 +29,11 @@ public enum ResultCode {
     INTERACTION_NOT_EXIST(122,"互动条不存在，请重新添加"),
     USER_NOT_EXISTS(123,"用户不存在！！"),
     INTERACTION_ALREADY_EXIST(124,"您已评价过这本书，请勿重复操作"),
-    BOOK_ADD_FAILED(125,"book添加失败");
+    BOOK_ADD_FAILED(125,"book添加失败"),
+    FILE_NULL(126,"文件为空，文件不存在"),
+    FILE_TO_LARGE(127,"文件太大，不能超过10MB"),
+    FILE_DUPLICATE(128,"文件重复，文件已经被上传过了"),
+    FILE_TYPE_ERROR(129,"文件类型错误");
 
 
     private final int code;

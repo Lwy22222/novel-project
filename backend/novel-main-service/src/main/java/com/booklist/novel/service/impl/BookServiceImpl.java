@@ -1,5 +1,8 @@
 package com.booklist.novel.service.impl;
 
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 import java.util.Collections;
@@ -11,11 +14,15 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.DigestUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.booklist.common.dto.BookMetaDTO;
+import com.booklist.common.feign.IAiBookClient;
 import com.booklist.novel.common.context.BaseContext;
 import com.booklist.novel.common.exception.BussinessException;
 import com.booklist.novel.common.result.ResultCode;
@@ -64,8 +71,11 @@ public class BookServiceImpl
 
     private final IUserBookTagService userBookTagService;
 
+    private final IAiBookClient aiClient;
 
-    // private final StringRedisTemplate stringRedisTemplate;
+
+    private static final long MAX_SIZE = 10 * 1024 * 1024L; // 限制 10MB
+
 
     
     @Override
@@ -278,6 +288,67 @@ public class BookServiceImpl
     }
 
 
+    /**
+     * 与其等用户把 10MB 传完到 8080 再算 Hash 发现重复，不如在 8080 多开一个极轻量的 GET /api/books/check-hash?hash=xxx 接口。前端选完文件后，用浏览器自带的 crypto.subtle 算好 SHA-256（10MB 只需约 20 毫秒），先发这 64 个字符问一下 8080：如果 Redis 里已经有了，直接绑定记录并返回成功，连 10MB 的网络上传都直接省掉。
+     */
+    public BookVO uploadBook(MultipartFile file){
+        Long userId = BaseContext.getCurrentId();
+        if(userId== null || userId <= 0){
+            throw new BussinessException(ResultCode.UNAUTHORIZED);
+        }
+
+        if(file.getSize() > MAX_SIZE){
+            throw new BussinessException(ResultCode.FILE_TO_LARGE);
+        }
+        
+        String originalFilename = file.getOriginalFilename();
+        if(originalFilename == null || !originalFilename.toLowerCase().endsWith(".txt")){
+            throw new BussinessException(ResultCode.FILE_TYPE_ERROR);
+        }
+
+        try {
+            String hashcode = DigestUtils.md5DigestAsHex(file.getInputStream());
+            String fileKey = RedisKeyConstants.buildHashKeyFile(hashcode);
+            Boolean isNew = redisTemplate.opsForValue().setIfAbsent(fileKey,hashcode, Duration.ofDays(7));
+            if(!Boolean.TRUE.equals(isNew)){
+                throw new BussinessException(ResultCode.FILE_DUPLICATE);
+            }
+
+            BookInfo newBook = new BookInfo();
+            newBook.setAuthor("not known");
+            newBook.setTitle(originalFilename);
+            newBook.setUploader(userId);
+            if(bookMapper.insert(newBook) < 0){
+                throw new BussinessException(ResultCode.BOOK_ADD_FAILED);
+            }
+
+            BookMetaDTO book = aiClient.generateFile(newBook.getId(), file);
+            if (book == null) {
+                throw new BussinessException(ResultCode.BOOK_ADD_FAILED);
+            }
+            this.editeBook(newBook.getId(), new BookDOT(
+                    book.getTitle(),
+                    book.getAuthor(),
+                    null,
+                    book.getDescription(),
+                    null,
+                    book.getFinishStatue(),
+                    book.getTags()));
+
+            BookInfo savedBook = bookMapper.selectById(newBook.getId());
+            if (savedBook == null) {
+                throw new BussinessException(ResultCode.BOOK_NOT_EXIST);
+            }
+            return convertToBookVO(
+                    savedBook,
+                    savedBook.getViewCount(),
+                    getBookTagFromCacheOrDB(savedBook.getId()));
+
+        } catch (IOException e) {
+            log.error("上传文件读取失败", e);
+            throw new BussinessException(ResultCode.FILE_NULL);
+        }
+    }
 
     private List<BookTagVO> getBookTagFromCacheOrDB(Long id){
         String bookKey = RedisKeyConstants.buildOneBookTagKey(id);

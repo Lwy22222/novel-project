@@ -22,6 +22,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 
+import com.booklist.common.dto.BookMetaDTO;
 import com.example.novel_ai_service.Service.IBookDigestService;
 import com.example.novel_ai_service.Service.IKnowledgeIndexService;
 import com.example.novel_ai_service.dto.BookDigestDTO;
@@ -58,13 +59,16 @@ class BookDigestControllerTest {
     }
 
     @Test
-    @DisplayName("POST /digest/index 依次调用 generateDigest、buildBookDigest、indexDigest")
+    @DisplayName("POST /digest/index 依次调用 generateDigest、buildBookDigest、toBookMeta、indexDigest")
     void analyzeAndIndexRunsFullPipeline() {
         MockMultipartFile file = new MockMultipartFile(
                 "file", "破云.txt", "text/plain", "第一章\n正文".getBytes(StandardCharsets.UTF_8));
         List<String> summaries = List.of("章摘要");
         BookDigestDTO digest = new BookDigestDTO();
         digest.setBookTitle("破云");
+        BookMetaDTO meta = new BookMetaDTO();
+        meta.setTitle("破云");
+        meta.setAuthor("淮上");
         KnowledgeIndexResult indexed = KnowledgeIndexResult.builder()
                 .bookId(6L)
                 .bookTitle("破云")
@@ -72,13 +76,15 @@ class BookDigestControllerTest {
                 .build();
         when(bookDigestService.generateDigest(file, null)).thenReturn(summaries);
         when(bookDigestService.buildBookDigest(summaries)).thenReturn(digest);
+        when(bookDigestService.toBookMeta(summaries, digest)).thenReturn(meta);
         when(knowledgeIndexService.indexDigest(6L, digest)).thenReturn(indexed);
 
-        KnowledgeIndexResult result = controller.analyzeAndIndex(6L, file);
+        BookMetaDTO result = controller.analyzeAndIndex(6L, file);
 
-        assertSame(indexed, result);
+        assertSame(meta, result);
         verify(bookDigestService).generateDigest(file, null);
         verify(bookDigestService).buildBookDigest(summaries);
+        verify(bookDigestService).toBookMeta(summaries, digest);
         verify(knowledgeIndexService).indexDigest(6L, digest);
     }
 

@@ -11,10 +11,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.booklist.common.dto.BookMetaDTO;
 import com.example.novel_ai_service.Service.IBookDigestService;
 import com.example.novel_ai_service.Service.IKnowledgeIndexService;
 import com.example.novel_ai_service.dto.BookDigestDTO;
-import com.example.novel_ai_service.vector.KnowledgeIndexResult;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,10 +55,10 @@ public class BookDigestController {
     }
 
     /**
-     * 上传 bookId 和 TXT：按章摘要 → 全书结构化摘要 → 按 bookId 写入 Qdrant。
+     * 上传 bookId 和 TXT：按章摘要 → 全书结构化摘要 → 转成 BookMetaDTO → 按 bookId 写入 Qdrant。
      */
     @PostMapping(value = "/digest/index", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public KnowledgeIndexResult analyzeAndIndex(
+    public BookMetaDTO analyzeAndIndex(
             @RequestParam("bookId") Long bookId,
             @RequestParam("file") MultipartFile file) {
         if (bookId == null || bookId <= 0) {
@@ -71,10 +71,11 @@ public class BookDigestController {
                 bookId, file.getOriginalFilename());
         List<String> chapterSummaries = bookDigestService.generateDigest(file, null);
         BookDigestDTO digest = bookDigestService.buildBookDigest(chapterSummaries);
-        KnowledgeIndexResult result = knowledgeIndexService.indexDigest(bookId, digest);
-        log.info("【BookDigestController】分析入库完成: bookId={} 《{}》 {} 条",
-                result.getBookId(), result.getBookTitle(), result.getPointCount());
-        return result;
+        BookMetaDTO meta = bookDigestService.toBookMeta(chapterSummaries, digest);
+        knowledgeIndexService.indexDigest(bookId, digest);
+        log.info("【BookDigestController】分析入库完成: bookId={} 《{}》",
+                bookId, meta.getTitle());
+        return meta;
     }
 
     /**

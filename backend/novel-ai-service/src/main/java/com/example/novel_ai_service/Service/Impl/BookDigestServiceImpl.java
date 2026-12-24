@@ -28,6 +28,7 @@ import org.springframework.util.StreamUtils;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.booklist.common.dto.BookMetaDTO;
 import com.example.novel_ai_service.Service.IBookDigestService;
 import com.example.novel_ai_service.Service.ILLMService;
 import com.example.novel_ai_service.dto.BookDigestDTO;
@@ -273,6 +274,57 @@ public class BookDigestServiceImpl implements IBookDigestService {
             }
         }
         throw new RuntimeException("生成结构化摘要失败", last);
+    }
+
+    @Override
+    public BookMetaDTO toBookMeta(List<String> chapterSummaries, BookDigestDTO digest) {
+        BookMetaDTO meta = new BookMetaDTO();
+        meta.setNotFound(false);
+
+        String chapter0Title = "";
+        String chapter0Author = "";
+        String chapter0Description = "";
+        if (chapterSummaries != null && !chapterSummaries.isEmpty()) {
+            try {
+                var node = objectMapper.readTree(extractJson(chapterSummaries.get(0)));
+                chapter0Title = node.path("book_title").asText("");
+                chapter0Author = node.path("author").asText("");
+                chapter0Description = node.path("description").asText("");
+            } catch (Exception e) {
+                log.warn("【BookDigestService】第0章元数据解析失败: {}", e.getMessage());
+            }
+        }
+
+        String digestTitle = digest == null ? null : digest.getBookTitle();
+        String title = "";
+        if (StringUtils.hasText(digestTitle) && !"未知".equals(digestTitle.trim())) {
+            title = digestTitle.trim();
+        } else if (StringUtils.hasText(chapter0Title) && !"未知".equals(chapter0Title.trim())) {
+            title = chapter0Title.trim();
+        } else if (StringUtils.hasText(digestTitle)) {
+            title = digestTitle.trim();
+        } else if (StringUtils.hasText(chapter0Title)) {
+            title = chapter0Title.trim();
+        }
+
+        String author = StringUtils.hasText(chapter0Author) ? chapter0Author.trim() : "";
+        String digestDescription = digest == null ? null : digest.getSearchDigest();
+        String description = "";
+        if (StringUtils.hasText(chapter0Description) && !"未知".equals(chapter0Description.trim())) {
+            description = chapter0Description.trim();
+        } else if (StringUtils.hasText(digestDescription)) {
+            description = digestDescription.trim();
+        } else if (StringUtils.hasText(chapter0Description)) {
+            description = chapter0Description.trim();
+        }
+
+        meta.setTitle(StringUtils.hasText(title) ? title : "未知");
+        meta.setAuthor(StringUtils.hasText(author) && !"未知".equals(author) ? author : "未知作者");
+        meta.setDescription(description);
+        if (digest != null && digest.getGenresAndTags() != null) {
+            meta.setTags(digest.getGenresAndTags());
+        }
+        return meta;
     }
 
     public void submitSegmentTask(String segment, Semaphore semaphore, List<CompletableFuture<String>> futures){
